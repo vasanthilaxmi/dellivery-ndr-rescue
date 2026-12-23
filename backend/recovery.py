@@ -1,0 +1,233 @@
+"""Small PostgreSQL + HTTPX integration for booking, STOP and delivery verification.
+
+Use an autocommit psycopg connection per handler. Pass a tenant-specific HTTPX
+client with authentication, timeouts and rate limiting. No API keys go into SQL.
+The caller supplies validated slots and binds a confirmation to the displayed
+proposal ID. Never interpret a bare "yes" as a request to create a proposal.
+"""
+
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+import httpx
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from . import dialogue, slots
+
+
+def append_customer(db, tenant, chat, text, external_id=None):
+    """Returns None for a replay. End the turn immediately in that case."""
+    return db.execute(
+        """
+        INSERT INTO messages (conversation_id, sender, body, external_id)
+        SELECT id, 'customer', %s, %s FROM conversations
+        WHERE tenant_id=%s AND id=%s
+        ON CONFLICT (conversation_id,external_id) DO NOTHING RETURNING id
+    """,
+        (text, external_id, tenant, chat),
+    ).fetchone()
+
+
+def accept_proposal(db, tenant, chat, proposal, external_id=None, *, body="Yes"):
+    """Only one Yes can move this proposal to pending. Commit before HTTP."""
+    with db.transaction():
+        if not append_customer(db, tenant, chat, body, external_id):
+            return None
+        # The message trigger already holds the contact and chat locks.
+        accepted = db.execute(
+            """
+            UPDATE actions a SET status='pending', confirmed_at=clock_timestamp()
+            FROM conversations c JOIN ndr_events n USING (tenant_id,ndr_id,awb)
+            WHERE a.conversation_id=c.id AND c.id=%s AND c.tenant_id=%s
+              AND a.id=%s AND a.status='proposed' AND a.kind='reattempt'
+              AND c.state='awaiting_confirmation' AND c.handled_by='bot'
+              AND NOT EXISTS (SELECT 1 FROM opt_outs o WHERE o.tenant_id=c.tenant_id
+                              AND o.phone_hash=n.phone_hash)
+            RETURNING a.id
+        """,
+            (chat, tenant, proposal),
+        ).fetchone()
+        if not accepted:
+            return None
+        db.execute("UPDATE conversations SET state='processing' WHERE id=%s", (chat,))
+        return accepted[0]
+
+
+def matches(action, shipment):
+    if shipment.get("awb") != action["awb"]:
+        return False
+    if action["kind"] == "opt_out":
+        return shipment.get("opted_out") is True
+    if action["kind"] == "address":
+        addr = shipment.get("address") or {}
+        return all(
+            str(addr.get(k, "")).strip().casefold()
+            == str(action["payload"][k]).strip().casefold()
+            for k in ("line1", "landmark", "city", "pincode")
+        )
+    if action["kind"] == "rto":
+        return shipment.get("status") == "RTO_CONFIRMED"
+    if action["kind"] == "prepaid":
+        return shipment.get("payment_mode") in ("PREPAID", "PREPAID_PENDING")
+    slot = shipment.get("next_attempt") or {}
+    return shipment.get("status") == "REATTEMPT_SCHEDULED" and all(
+        slot.get(k) == action["payload"][k] for k in ("date", "slot")
+    )
+
+
+def dispatch(db, client, tenant, action_id, *, notify=False):
+    """Try one queued action. Unverified results stay uncertain for reconciliation."""
+    with db.cursor(row_factory=dict_row) as cur:
+        a = cur.execute(
+            """
+            SELECT a.* FROM actions a JOIN ndr_events n USING (tenant_id,ndr_id,awb)
+            LEFT JOIN conversations c ON c.id=a.conversation_id
+            WHERE a.tenant_id=%s AND a.id=%s AND a.status IN ('pending','uncertain')
+              AND (a.kind='opt_out' OR (a.kind IN ('reattempt','address','prepaid','rto') AND c.state='processing'
+               AND c.handled_by='bot' AND NOT EXISTS (
+                SELECT 1 FROM opt_outs o WHERE o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash)))
+        """,
+            (tenant, action_id),
+        ).fetchone()
+    if not a:
+        return "skipped"
+    path = "/v1/shipments/" + quote(a["awb"], safe="")
+    kind = a["kind"]
+    endpoint = {"opt_out": "opt-out", "prepaid": "payment-mode"}.get(kind, kind)
+    shipment = {}
+
+    def verify():
+        nonlocal shipment
+        try:
+            shipment = client.get(path).raise_for_status().json()
+            return matches(a, shipment)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return False
+
+    def uncertain():
+        db.execute(
+            """INSERT INTO timeline_events
+            (tenant_id,ndr_id,awb,conversation_id,event_type,actor,details)
+            VALUES (%s,%s,%s,%s,'write_unverified','system',%s)""",
+            (
+                tenant,
+                a["ndr_id"],
+                a["awb"],
+                a["conversation_id"],
+                Jsonb({"action_id": str(action_id)}),
+            ),
+        )
+        db.execute(
+            """UPDATE actions SET status='uncertain', last_error='UNVERIFIED',
+                      next_retry_at=clock_timestamp() + make_interval(secs=>least(900,15 * power(2,least(retry_count,6))::int))
+                      WHERE id=%s AND status IN ('pending','uncertain')""",
+            (a["id"],),
+        )
+
+    verified = False
+    if a["status"] == "uncertain":
+        verified = verify()
+        if not verified:
+            db.execute(
+                """UPDATE actions SET retry_count=retry_count+1
+                          WHERE id=%s AND status='uncertain'""",
+                (a["id"],),
+            )
+    if not verified and kind == "reattempt" and notify:
+        from datetime import date
+
+        if not slots.allowed(date.fromisoformat(a["payload"]["date"]), slots.today()):
+            if not verify():
+                uncertain()
+                return "uncertain"
+            verified = True
+    if not verified:
+        try:
+            result = client.post(
+                path + "/" + endpoint,
+                json=a["payload"],
+                headers={"Idempotency-Key": str(a["idempotency_key"])},
+            )
+            shipment = result.raise_for_status().json()
+            verified = matches(a, shipment)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            verified = False
+        if not verified:
+            uncertain()
+            if not verify():
+                return "uncertain"
+
+    with db.transaction():
+        # Take the contact lock before locking any conversation, as STOP does.
+        db.execute(
+            "SELECT lock_contact(tenant_id,phone_hash) FROM ndr_events WHERE tenant_id=%s AND ndr_id=%s",
+            (tenant, a["ndr_id"]),
+        )
+        changed = db.execute(
+            """UPDATE actions SET status='succeeded', completed_at=clock_timestamp(),next_retry_at=NULL,last_error=NULL
+           WHERE id=%s AND status IN ('pending','uncertain') RETURNING id""",
+            (a["id"],),
+        ).fetchone()
+        if not changed:
+            return "skipped"
+        db.execute(
+            """INSERT INTO timeline_events(tenant_id,ndr_id,awb,conversation_id,event_type,actor,details)
+            VALUES (%s,%s,%s,%s,%s,'tms',%s)""",
+            (
+                tenant,
+                a["ndr_id"],
+                a["awb"],
+                a["conversation_id"],
+                kind + "_verified",
+                Jsonb({"action_id": str(action_id)}),
+            ),
+        )
+        if kind != "opt_out":
+            row = db.execute(
+                """UPDATE conversations SET state='resolved', outcome=%s,resolved_at=clock_timestamp()
+             WHERE id=%s AND state='processing' RETURNING language,handled_by""",
+                (kind, a["conversation_id"]),
+            ).fetchone()
+            if notify and row and row[1] == "bot":
+                body = dialogue.completed(row[0], kind, a["payload"], shipment)
+                db.execute(
+                    "INSERT INTO messages(conversation_id,sender,body) VALUES (%s,'ai',%s)",
+                    (a["conversation_id"], body),
+                )
+                return body
+    return "succeeded"
+
+
+def poll_delivery(db, client, tenant, awb):
+    """One poll for an eligible shipment. Map an explicit, timestamped TMS event.
+
+    DELIVERED is a proposed sandbox mapping. Verify the spelling on a delivered
+    shipment before enabling it in production. Never infer delivery from a booking.
+    """
+    shipment = client.get("/v1/shipments/" + quote(awb, safe="")).raise_for_status().json()
+    if shipment.get("awb") != awb or shipment.get("status") != "DELIVERED":
+        return False
+    for entry in shipment.get("timeline") or []:
+        if entry.get("event") != "DELIVERED":
+            continue
+        try:
+            when = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))
+        except (ValueError, KeyError, AttributeError):
+            continue
+        if when.tzinfo is None or when > datetime.now(timezone.utc):
+            continue
+        row = db.execute(
+            """
+            INSERT INTO timeline_events (tenant_id,awb,ndr_id,conversation_id,event_type,actor,occurred_at)
+            SELECT tenant_id,awb,ndr_id,conversation_id,'delivery_confirmed','tms',%s
+            FROM actions WHERE tenant_id=%s AND awb=%s AND status='succeeded'
+              AND kind IN ('reattempt','address','prepaid') AND completed_at < %s
+            ORDER BY completed_at DESC, id LIMIT 1
+            ON CONFLICT DO NOTHING RETURNING id
+        """,
+            (when, tenant, awb, when),
+        ).fetchone()
+        if row:
+            return True
+    return False

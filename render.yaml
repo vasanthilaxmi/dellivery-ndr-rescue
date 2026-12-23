@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: dellivery-ndr-rescue
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m backend.setup && python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
+      - key: PRODUCTION
+        value: "true"
+      - key: ENABLE_EVAL
+        value: "true"
+      - key: POLL_TMS
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_SECRET
+        sync: false
+      - key: OPS_PASSWORD
+        sync: false

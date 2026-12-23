@@ -1,0 +1,200 @@
+"""Local templates. Only validated fields can enter a courier request."""
+
+import re
+
+from . import slots
+
+# Column order follows the supported languages.
+LANGS = ("en", "hinglish", "hi", "ta")
+LINES = {
+    "review": (
+        "I’ve sent this to our delivery team for review. You can still reply here.",
+        "Delivery team ab is request ko dekhegi. Aap yahin reply kar sakte hain.",
+        "हमारी डिलीवरी टीम अनुरोध देखेगी। आप यहीं जवाब दे सकते हैं।",
+        "எங்கள் டெலிவரி குழு இதைப் பார்க்கும். இங்கே பதிலளிக்கலாம்.",
+    ),
+    "retry": (
+        "We couldn’t verify the update. Our delivery team will check it. Please don’t submit it again.",
+        "Update verify nahi hua. Delivery team check karegi. Dobara request mat bhejiye.",
+        "बदलाव की पुष्टि नहीं हुई। हमारी टीम जाँच करेगी। दोबारा अनुरोध न भेजें।",
+        "மாற்றத்தை உறுதிப்படுத்த முடியவில்லை. எங்கள் குழு சரிபார்க்கும். மீண்டும் அனுப்ப வேண்டாம்.",
+    ),
+    "reminder": (
+        "Do you still need help with this delivery? Reply here or send STOP to opt out.",
+        "Delivery mein madad chahiye? Yahin reply karein ya STOP bhejein.",
+        "डिलीवरी में मदद चाहिए? यहीं जवाब दें या STOP भेजें।",
+        "டெலிவரிக்கு உதவி வேண்டுமா? இங்கே பதிலளிக்கவும் அல்லது STOP அனுப்பவும்.",
+    ),
+    "later": (
+        "You requested a later delivery. Which day and slot work for you?",
+        "Baad mein delivery ke liye kaunsa din aur samay theek hai?",
+        "आपको बाद में डिलीवरी चाहिए थी। कौन सा दिन और समय ठीक रहेगा?",
+        "பிறகு டெலிவரி கேட்டீர்கள். எந்த நாள், நேரம் வசதி?",
+    ),
+    "address": (
+        "We couldn’t locate the address. Send house number and street, landmark, city and six-digit pincode, separated by commas.",
+        "Pata nahi mila. Ghar number aur gali, landmark, city, 6 digit pincode comma se alag karke bhejein.",
+        "पता नहीं मिला। घर नंबर और गली, लैंडमार्क, शहर और छह अंकों का पिनकोड कॉमा से अलग करके भेजें।",
+        "முகவரி கிடைக்கவில்லை. வீட்டு எண் மற்றும் தெரு, அடையாளம், நகரம், ஆறு இலக்க அஞ்சல் குறியீட்டை காற்புள்ளியால் பிரித்து அனுப்பவும்.",
+    ),
+    "pin": (
+        "Please check the six-digit pincode. We couldn’t verify service there. Send a different pincode.",
+        "6 digit pincode check karein. Delivery verify nahi hui. Doosra pincode bhejein.",
+        "छह अंकों का पिनकोड जाँचें। वहाँ सेवा की पुष्टि नहीं हुई। दूसरा पिनकोड भेजें।",
+        "ஆறு இலக்க அஞ்சல் குறியீட்டைச் சரிபார்க்கவும். அங்கு சேவையை உறுதிசெய்ய முடியவில்லை. வேறு குறியீட்டை அனுப்பவும்.",
+    ),
+    "address_confirm": (
+        "Use this delivery address? {value}. Reply Yes or send a correction.",
+        "Yeh pata confirm karein? {value}. Haan ya sahi pata bhejein.",
+        "क्या यह पता सही है? {value}। हाँ लिखें या सही पता भेजें।",
+        "இந்த முகவரி சரியா? {value}. ஆம் அல்லது திருத்தம் அனுப்பவும்.",
+    ),
+    "address_done": (
+        "Your delivery address has been updated.",
+        "Delivery ka pata update ho gaya.",
+        "डिलीवरी का पता बदल दिया गया है।",
+        "டெலிவரி முகவரி புதுப்பிக்கப்பட்டது.",
+    ),
+    "cash": (
+        "Cash wasn’t ready. Would you like to switch to online payment or choose another delivery time?",
+        "Cash nahi tha. Online pay karna hai ya doosra delivery time chahiye?",
+        "नकद तैयार नहीं था। ऑनलाइन भुगतान करेंगे या दूसरा समय चुनेंगे?",
+        "பணம் தயாராக இல்லை. ஆன்லைனில் செலுத்த விரும்புகிறீர்களா அல்லது வேறு நேரம் வேண்டுமா?",
+    ),
+    "prepaid_confirm": (
+        "Switch to prepaid and request a payment link? Reply Yes to confirm.",
+        "Prepaid mein badal kar payment link mangvaun? Haan likhein.",
+        "प्रीपेड में बदलकर भुगतान लिंक भेजें? हाँ लिखें।",
+        "முன்பணமாக மாற்றி கட்டண இணைப்பை அனுப்பவா? ஆம் என எழுதவும்.",
+    ),
+    "prepaid_done": (
+        "Payment link requested. Complete payment using the courier link. {value}",
+        "Payment link mangvaya hai. Courier link se pay karein. {value}",
+        "भुगतान लिंक माँगा गया है। कूरियर के लिंक से भुगतान करें। {value}",
+        "கட்டண இணைப்பு கோரப்பட்டது. கூரியர் இணைப்பில் பணம் செலுத்துங்கள். {value}",
+    ),
+    "refused": (
+        "The courier recorded a refusal. Did someone at home order this, or should we return it?",
+        "Courier ne refusal likha hai. Ghar mein kisi ne order kiya tha ya wapas bhejein?",
+        "कूरियर ने मना करने की सूचना दी है। क्या घर में किसी ने ऑर्डर किया था या वापस भेजें?",
+        "டெலிவரி மறுக்கப்பட்டது. வீட்டில் யாரேனும் ஆர்டர் செய்தார்களா அல்லது திருப்பி அனுப்பவா?",
+    ),
+    "rto_confirm": (
+        "Please check with your household. Return this parcel to the sender? Reply Yes to confirm.",
+        "Ghar par check kar lein. Parcel wapas bhejein? Haan likhein.",
+        "घर में पूछ लें। पार्सल वापस भेज दें? हाँ लिखकर पुष्टि करें।",
+        "வீட்டில் கேட்டுக்கொள்ளுங்கள். பார்சலைத் திருப்பி அனுப்பவா? ஆம் என உறுதிப்படுத்தவும்.",
+    ),
+    "rto_done": (
+        "Return to sender confirmed. Thank you for letting us know.",
+        "Parcel ka return confirm ho gaya. Batane ke liye dhanyavaad.",
+        "पार्सल की वापसी की पुष्टि हो गई। धन्यवाद।",
+        "பார்சல் திருப்பி அனுப்புவது உறுதிசெய்யப்பட்டது. நன்றி.",
+    ),
+    "close_politely": (
+        "Sorry for the trouble. I’ll close this chat. The delivery desk can help if needed.",
+        "Pareshani ke liye maaf karein. Chat band kar raha hoon. Zarurat ho toh delivery team se sampark karein.",
+        "परेशानी के लिए क्षमा करें। चैट बंद कर रहा हूँ। ज़रूरत पर डिलीवरी टीम से संपर्क करें।",
+        "சிரமத்திற்கு மன்னிக்கவும். இந்த உரையாடலை முடிக்கிறேன். உதவிக்கு டெலிவரி குழுவைத் தொடர்பு கொள்ளலாம்.",
+    ),
+    "no_promise": (
+        "I can’t offer refunds, discounts or free delivery. Would you like another delivery time or a return?",
+        "Refund, discount ya free delivery nahi de sakte. Doosra time ya return chahiye?",
+        "रिफंड, छूट या मुफ़्त डिलीवरी नहीं दे सकते। दूसरा समय या वापसी चाहेंगे?",
+        "பணம் திரும்ப, தள்ளுபடி அல்லது இலவச டெலிவரி வழங்க முடியாது. வேறு நேரமா அல்லது திருப்பி அனுப்பவா?",
+    ),
+    "redirect": (
+        "I can help with this delivery. Choose a new time, correct the address, pay online or request a return.",
+        "Delivery ke liye naya time, pata, online payment ya return chunein.",
+        "डिलीवरी के लिए नया समय, पता, ऑनलाइन भुगतान या वापसी चुनें।",
+        "டெலிவரிக்கு புதிய நேரம், முகவரி, ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் தேர்வு செய்யவும்.",
+    ),
+    "already": (
+        "This request is already confirmed. No new change was made.",
+        "Yeh request pehle se confirm hai. Koi naya badlav nahi hua.",
+        "पहले ही पुष्टि हो चुकी है। कोई नया बदलाव नहीं हुआ।",
+        "ஏற்கனவே உறுதியானது. புதிய மாற்றம் செய்யவில்லை.",
+    ),
+}
+GREET = {
+    "ADDRESS_ISSUE": "address",
+    "FUTURE_DELIVERY_REQUESTED": "later",
+    "CUSTOMER_REFUSED": "refused",
+    "COD_NOT_READY": "cash",
+}
+
+
+def line(lang, key, value=""):
+    return LINES[key][LANGS.index(lang or "en")].format(value=value)
+
+
+def opening(lang, reason):
+    if reason == "CUSTOMER_NOT_REACHABLE":
+        return slots.reply(lang, 0)
+    return line(lang, GREET.get(reason, "review"))
+
+
+def prompt(lang, kind, payload):
+    if kind == "reattempt":
+        return slots.reply(lang, 1, payload)
+    value = ""
+    if kind == "address":
+        value = ", ".join(payload[k] for k in ("line1", "landmark", "city", "pincode"))
+    return line(lang, kind + "_confirm", value)
+
+
+def completed(lang, kind, payload, shipment):
+    if kind == "reattempt":
+        return slots.reply(lang, 2, payload)
+    link = shipment.get("payment_link") or ""
+    return line(
+        lang,
+        kind + "_done",
+        link if kind == "prepaid" and link.startswith("https://") else "",
+    )
+
+
+def stop(text):
+    return bool(
+        re.fullmatch(
+            r"(?:stop(?:\s+(?:bhejna band karo|messaging(?: me)?|messages?|sending messages))?|unsubscribe|do not contact me|संदेश बंद करें|நிறுத்து)[!.। ]*",
+            text,
+            re.I,
+        )
+    )
+
+
+def intent(text):
+    s = text.casefold()
+    if re.search(
+        r"\b(idiots?|useless|pagal|bekaar|go to hell|stupid|fuck|shut up|bastard|asshole)\b|बेकार|பயனற்ற",
+        s,
+    ):
+        return "close_politely"
+    if re.search(r"refund|discount|free delivery|cashback|छूट|रिफंड|தள்ளுபடி|பணம் திரும்ப", s):
+        return "no_promise"
+    if re.search(r"\b(human|operator|talk to someone|staff|speak to an agent)\b|इंसान|ஊழியர்", s):
+        return "review"
+    if re.search(
+        r"(?:don.t|do not|never|no|mat) (?:want to )?(?:cancel|return|pay)|वापस मत|रद्द मत|cancel mat|return mat",
+        s,
+    ):
+        return "redirect"
+    if re.search(
+        r"cancel (?:the |my )?(?:slot|reschedule|reattempt)|don.t want (?:to pay|prepaid|online)|don.t return|no return",
+        s,
+    ):
+        return "redirect"
+    if re.search(
+        r"\b(cancel|return|refuse|wapas|rto|not ordered|never ordered|never placed|didn.t order|did not order|don.t want|do not want|nahi chahiye)\b|वापस|रद्द|नहीं चाहिए|रिटर्न|திருப்பி|ரத்து|ஆர்டர் செய்யவில்லை",
+        s,
+    ):
+        return "rto"
+    if re.search(r"prepaid|pay online|online pay|^online$|\bupi\b|payment link|ऑनलाइन|ஆன்லை", s):
+        return "prepaid"
+    if re.search(
+        r"address|landmark|pincode|पता|पिनकोड|முகவரி|பின்கோடு|\b\d{5,6}\b|\b(flat|house|plot)\s*\d",
+        s,
+    ):
+        return "address"
+    return None

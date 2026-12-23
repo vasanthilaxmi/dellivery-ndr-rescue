@@ -1,0 +1,103 @@
+"""Staff session and per-chat invitation. Evaluation clients always supply their own key."""
+
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from collections import deque
+from threading import Lock
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import HTTPException, Request, Response
+from pydantic import BaseModel, Field, SecretStr
+
+
+class Login(BaseModel):
+    password: SecretStr = Field(min_length=1, max_length=256)
+
+
+def install(app, secret, password):
+    production = os.getenv("PRODUCTION") == "true"
+    password = password or ""
+    attempts = deque()
+    lock = Lock()
+
+    def token(value):
+        return Fernet(secret).encrypt(value.encode()).decode()
+
+    def valid(data, expected, ttl):
+        if not data or not secret:
+            return False
+        try:
+            return hmac.compare_digest(
+                Fernet(secret).decrypt(data.encode(), ttl=ttl), expected.encode()
+            )
+        except (InvalidToken, ValueError):
+            return False
+
+    identity = "staff:" + hashlib.sha256(password.encode()).hexdigest()
+
+    def staff(request):
+        return bool(password and valid(request.cookies.get("ndr_session"), identity, 8 * 3600))
+
+    @app.middleware("http")
+    async def protect(req: Request, call_next):
+        path = req.url.path
+        req.state.staff = staff(req)
+        if (
+            req.method == "POST"
+            and req.headers.get("content-type", "").split(";")[0].strip() != "application/json"
+        ):
+            return Response('{"detail":"Expected JSON."}', 415, media_type="application/json")
+        if path.startswith(("/api/chat", "/api/ops")) and not req.state.staff:
+            parts = path.strip("/").split("/")
+            invited = (
+                len(parts) >= 3
+                and parts[1] == "chat"
+                and valid(req.headers.get("x-chat-ticket"), "chat:" + parts[2], 7 * 86400)
+            )
+            if not invited:
+                return Response(
+                    '{"detail":"Please sign in."}', 401, media_type="application/json"
+                )
+        response = await call_next(req)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    @app.post("/api/login")
+    def login(data: Login, response: Response):
+        with lock:
+            now = time.monotonic()
+            while attempts and attempts[0] < now - 60:
+                attempts.popleft()
+            if len(attempts) >= 10:
+                raise HTTPException(429, "Wait one minute before trying again.")
+            if not secret or len(password) < 12:
+                raise HTTPException(
+                    503,
+                    "Run setup and configure a staff password of at least 12 characters.",
+                )
+            if not secrets.compare_digest(
+                data.password.get_secret_value().encode(), password.encode()
+            ):
+                attempts.append(now)
+                raise HTTPException(401, "Incorrect password.")
+        response.set_cookie(
+            "ndr_session",
+            token(identity),
+            secure=production,
+            httponly=True,
+            samesite="strict",
+            max_age=28800,
+        )
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(response: Response):
+        response.delete_cookie("ndr_session")
+        return {"ok": True}
+
+    return lambda chat: token("chat:" + str(chat))

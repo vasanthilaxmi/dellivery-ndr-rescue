@@ -1,0 +1,7 @@
+psycopg[binary]==3.3.10
+httpx[socks]==0.29.0
+fastapi==0.141.1
+uvicorn==0.52.1
+cryptography==50.0.0
+python-dotenv>=1.0,<2
+tzdata>=2025.1
