@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from . import access, address, dialogue, jobs, ops, privacy, slots
 from . import conversation as conv
+from . import delivery_ai
 from .recovery import append_customer, dispatch
 from .tms import DemoTMS, TransportClient
 
@@ -304,12 +305,41 @@ def create_app(
             return say(db, c["id"], slots.reply(c["language"], 5))
         return propose(db, c, "reattempt", payload, parent=latest[0])
 
-    def respond(db, c, text, code, available, snapshot):
+    def respond(db, c, text, code, available, snapshot, *, suggestion=None):
         """A new request can propose an action. Only the separate confirmation branch commits it."""
         chat, lang = c["id"], c["language"]
         kind, request = conv.classify(text)
         current = slots.today()
         day, window = slots.parse_request(request, current)
+        if suggestion is not None:
+            action = suggestion.intent
+            if action == "reschedule" and suggestion.day == "outside":
+                if c["proposal_id"]:
+                    cancel_proposal(db, c)
+                return say(db, chat, slots.reply(lang, 3))
+            if action == "reschedule" and suggestion.day != "unknown":
+                day, window = delivery_ai.calendar_choice(suggestion, current)
+                kind = None
+            elif action in ("clarify", "reschedule", "address", "opt_out"):
+                if c["proposal_id"]:
+                    cancel_proposal(db, c)
+                if action == "address":
+                    return say(db, chat, dialogue.line(lang, "address"))
+                if action == "opt_out":
+                    # Only explicit local STOP can suppress a contact and write to TMS.
+                    return say(db, chat, dialogue.line(lang, "reminder"))
+                reply = say(db, chat, delivery_ai.question(suggestion, lang))
+                if action == "reschedule" and suggestion.window != "unknown":
+                    prompt_id = db.execute(
+                        "SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'",
+                        (chat,),
+                    ).fetchone()[0]
+                    event(db, c, "ai_day_requested", {"slot": suggestion.window, "prompt_id": prompt_id})
+                return reply
+            else:
+                kind = {"return": "rto", "prepaid": "prepaid", "human": "review",
+                        "reject": "correct", "complaint": "complaint"}[action]
+                day = window = None
         if (c["proposal_id"] and kind is None
                 and re.fullmatch(r"(no|nahi|नहीं|இல்லை)[.! ]*", text, re.I)):
             kind = "correct"
@@ -478,6 +508,8 @@ def create_app(
             key = Fernet(secret).decrypt(bytes(c["tms_key_ciphertext"])).decode()
             # Never wait for a pincode HTTP call with a contact lock held.
             initial_proposal = c["seen_proposal"]
+            initial_version = c["version"]
+            suggestion = None
             snapshot = None
             code = address.pin(text)
             available = False
@@ -497,7 +529,17 @@ def create_app(
                     )
                 # Look up only this chat's shipment and keep HTTP outside SQL locks.
                 intent, request = conv.classify(text)
-                if (intent in ("address", "rto", "prepaid", "complaint", "received")
+                # No external wait inside the contact lock. Never feed model output to yes().
+                if delivery_ai.enabled():
+                    draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
+                    suggestion = delivery_ai.interpret(
+                        db, c, text, lambda: client(key, tenant),
+                        address_in_progress=bool(set(draft) - {"city"}),
+                    )
+                if isinstance(suggestion, delivery_ai.Answer):
+                    code = ""
+                elif ((suggestion and suggestion.intent in ("reschedule", "return", "prepaid"))
+                        or intent in ("address", "rto", "prepaid", "complaint", "received")
                         or (intent is None and (slots.parse_request(request, slots.today())[0]
                                                 or conv.window_word(request)))):
                     with client(key, tenant) as api:
@@ -537,13 +579,23 @@ def create_app(
                 elif c["handled_by"] == "human" or c["state"] == "closed":
                     return []
                 else:
-                    lang = slots.language(text, c["language"])
+                    if suggestion is not None:
+                        # The insert trigger increments version once. Discard stale interpretation.
+                        if c["version"] != initial_version + 1 or c["proposal_id"] != initial_proposal:
+                            if c["proposal_id"]:
+                                return [{"text": dialogue.prompt(c["language"], c["proposed_action"], c["pending_outcome"])}]
+                            return []
+                        lang = suggestion.language
+                    else:
+                        lang = slots.language(text, c["language"])
                     if lang != c["language"]:
                         db.execute(
                             "UPDATE conversations SET language=%s WHERE id=%s",
                             (lang, chat),
                         )
                         c["language"] = lang
+                    if isinstance(suggestion, delivery_ai.Answer):
+                        return say(db, chat, suggestion.text)
                     # append_customer already acquired the contact lock. Decisions below
                     # use the fresh state, even if two requests arrived together.
                     direct = slots.explicit_booking(text, slots.today())
@@ -586,7 +638,7 @@ def create_app(
                         propose(db, c, "reattempt", slots.booking_payload(direct), ask=False)
                         c = fetch(db, "SELECT * FROM conversation_context WHERE id=%s", (chat,))
                     elif not (slots.yes(text) and c["proposal_id"]):
-                        return respond(db, c, text, code, available, snapshot)
+                        return respond(db, c, text, code, available, snapshot, suggestion=suggestion)
                     elif initial_proposal != c["proposal_id"]:
                         # A concurrent yes cannot approve the next step of a combined request.
                         return [{"text": dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"])}]
