@@ -61,6 +61,27 @@ def allowed(day, current):
     return current <= day <= current + timedelta(days=3) and day.weekday() != 6
 
 
+def available_days(current):
+    """Use the same dates for chat and quick buttons. Default to the next delivery day."""
+    candidates = (current + timedelta(days=i) for i in (1, 2, 3, 0))
+    return [day for day in candidates if allowed(day, current)]
+
+
+def sunday_reply(lang, current):
+    dates = sorted(available_days(current))
+    options = ", ".join(
+        f"{day:%A} {day.isoformat()}" if lang in ("en", "hinglish") else day.isoformat()
+        for day in dates
+    )
+    templates = {
+        "en": "We don’t deliver on Sundays. Available dates are {days}. Which date and time slot would you like?",
+        "hinglish": "Sunday ko delivery nahi hoti. Inmein se ek din chunein — {days}. Saath mein subah, dopahar ya shaam batayein.",
+        "hi": "रविवार को डिलीवरी नहीं होती। इन तारीखों में से एक चुनें — {days}। साथ में सुबह, दोपहर या शाम बताएं।",
+        "ta": "ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. {days} ஆகிய தேதிகளில் ஒன்றைத் தேர்ந்தெடுத்து காலை, மதியம் அல்லது மாலை என நேரத்தையும் சொல்லுங்கள்.",
+    }
+    return templates[lang].format(days=options)
+
+
 def language(text, fallback):
     if fallback in WORDS and (
         yes(text)
@@ -125,46 +146,90 @@ def yes(text):
     }
 
 
+def explicit_booking(text, current):
+    """Only a complete affirmative scheduling instruction can stand on its own."""
+    normalized = " ".join(text.casefold().split())
+    if not re.fullmatch(
+        r"(?:yes|confirm)(?:, *| )(?:today|tomorrow|day after tomorrow|\d{4}-\d{2}-\d{2}) "
+        r"(?:morning|afternoon|evening)[.!]?",
+        normalized,
+    ):
+        return None
+    return parse_slot(normalized, current)
+
+
+def booking_payload(choice):
+    day, window = choice
+    return {"date": day.isoformat(), "slot": window, "note": "Customer confirmed chat slot"}
+
+
 def parse_slot(text, current):
+    """Booking callers still require a complete day and time slot."""
+    day, window = parse_request(text, current)
+    return (day, window) if day and window else None
+
+
+def parse_request(text, current):
+    """Keep a recognized day even when the slot is missing or ambiguous."""
     text = text.casefold()
     # Ignore a past absence when the customer goes on to request a new slot.
     text = re.sub(r"\bnahi\s+(tha|thi|the)\b", "", text)
     # Only strip a standalone correction. "Nahi, parso shaam" replaces the old slot.
     text = re.sub(r"^(?:no|nahi|nahin|नहीं|இல்லை)\s*[,，:]\s*", "", text)
     if re.search(r"\b(no|not|never|cancel|don't|nahi|mat)\b|नहीं|வேண்டாம்", text):
-        return None
+        return None, None
     hits = {
         SLOTS[i]
         for words in WORDS.values()
         for i, w in enumerate(words)
         if re.search(r"(?<![a-z])" + w + r"(?![a-z])", text)
     }
-    if len(hits) != 1:
-        return None
+    window = hits.pop() if len(hits) == 1 else None
     days = set()
+    sunday = r"\braviva{1,2}r\b|रविवार|इतवार|ஞாயிறு|ஞாயிற்றுக்கிழமை"
+    if re.search(sunday, text):
+        days.add(current + timedelta(days=(6 - current.weekday()) % 7))
+        text = re.sub(sunday, " ", text)
+    # Monday starts the next calendar week, even if the requested day
+    # would occur sooner in the current week.
+    next_week = bool(re.search(r"\bnext\s+week\b", text))
+    if next_week:
+        text = re.sub(r"\bnext\s+week\b", " ", text)
+        week_start = current + timedelta(days=7 - current.weekday())
+    matched_weekday = False
     for i, weekday in enumerate(calendar.day_name):
-        if re.search(r"\b(?:" + weekday.lower() + "|" + weekday[:3].lower() + r")\b", text):
-            days.add(current + timedelta(days=(i - current.weekday()) % 7))
+        pattern = r"\b(?:" + weekday.lower() + "|" + weekday[:3].lower() + r")\b"
+        if re.search(pattern, text):
+            matched_weekday = True
+            if next_week:
+                days.add(week_start + timedelta(days=i))
+            else:
+                days.add(current + timedelta(days=(i - current.weekday()) % 7))
+            text = re.sub(pattern, " ", text)
+    if next_week and not matched_weekday:
+        return None, None
     months = {
         name.lower(): i
         for seq in (calendar.month_name, calendar.month_abbr)
         for i, name in enumerate(seq)
         if i
     }
-    for d, m, y in re.findall(
-        r"\b(\d{1,2})(?:st|nd|rd|th)?[ -]+([a-z]{3,9})\b(?:,?\s+(\d{4}))?", text
-    ):
+    named_date = r"\b(\d{1,2})(?:st|nd|rd|th)?[ -]+([a-z]{3,9})\b(?:,?\s+(\d{4}))?"
+    for match in re.finditer(named_date, text):
+        d, m, y = match.groups()
         if m in months:
             year = int(y) if y else current.year + int(current.month == 12 and months[m] == 1)
             try:
                 days.add(date(year, months[m], int(d)))
+                text = text.replace(match.group(), " ")
             except ValueError:
-                return None
+                return None, None
     for value in re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text):
         try:
             days.add(date.fromisoformat(value))
+            text = text.replace(value, " ")
         except ValueError:
-            return None
+            return None, None
     for delta, pattern in [
         (2, r"day after tomorrow|\bparson?\b|परसों|நாளை மறுநாள்"),
         (1, r"\btomorrow\b|\bkal\b|कल|நாளை"),
@@ -174,8 +239,59 @@ def parse_slot(text, current):
             days.add(current + timedelta(days=delta))
             text = re.sub(pattern, " ", text)
     if len(days) != 1:
-        return None
-    return days.pop(), hits.pop()
+        return None, None
+    # A date in an unrelated question is not a scheduling instruction.
+    # Date expressions have been removed, so a bare date leaves no words.
+    if (
+        not hits
+        and not window
+        and text.strip(" .,!?।")
+        not in {
+            "",
+            "please",
+            "on",
+            "for",
+            "instead",
+            "can we do",
+            "works for me",
+            "ko",
+            "को",
+            "पर",
+        }
+        and not re.search(
+            r"\b(deliver|delivery|send|bring|reschedule|schedule|book|bhej\w*|chahiye)\b"
+            r"|भेज|डिलीवरी|டெலிவரி|அனுப்ப",
+            text,
+        )
+    ):
+        return None, None
+    return days.pop(), window
+
+
+def date_question(text, day, window, current, lang):
+    """Ask for clarification without proposing or writing a substitute date."""
+    if day and day.weekday() == 6:
+        return sunday_reply(lang, current)
+
+    next_week = re.search(r"\bnext\s+week\b", text, re.I)
+    vague = re.search(
+        r"\b(?:any\s*time|any day|whenever|kabhi bhi|kisi bhi din)\b"
+        r"|कभी भी|எப்போது வேண்டுமானாலும்",
+        text, re.I,
+    )
+    outside = day and not allowed(day, current)
+    if outside or (next_week and not day):
+        latest = max(available_days(current)).isoformat()
+        limits = {
+            "en": "The latest available delivery date is {last}. Which day and slot would you like? Sundays are unavailable.",
+            "hinglish": "Aakhri delivery date {last} hai. Sunday chhodkar kaunsa din aur slot chahiye?",
+            "hi": "आखिरी उपलब्ध तारीख {last} है। रविवार छोड़कर कौन सा दिन और समय चाहिए?",
+            "ta": "கடைசி டெலிவரி தேதி {last}. ஞாயிறு தவிர எந்த நாள் மற்றும் நேரம் வேண்டும்?",
+        }
+        return limits[lang].format(last=latest)
+    if (vague or next_week) and not (day and window):
+        return reply(lang, 6)
+    return None
 
 
 def reply(lang, index, payload=None):

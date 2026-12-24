@@ -13,6 +13,7 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from . import conversation as conv
 from . import dialogue, slots
 
 
@@ -76,6 +77,42 @@ def matches(action, shipment):
     )
 
 
+def reject_write(db, action, status, notify):
+    """Stop retrying a rejected request. Persist only a safe error code."""
+    # jobs uses dispatch in its worker. Import the handoff helpers at call time.
+    from .jobs import handoff, locked_chat
+
+    chat = action["conversation_id"]
+    with db.transaction():
+        case = locked_chat(db, chat) if chat else None
+        changed = db.execute(
+            """UPDATE actions SET status='failed', completed_at=clock_timestamp(),
+               next_retry_at=NULL, last_error=%s
+               WHERE id=%s AND status IN ('pending','uncertain') RETURNING id""",
+            (f"HTTP_{status}", action["id"]),
+        ).fetchone()
+        if not changed:
+            return "skipped"
+        db.execute(
+            """INSERT INTO timeline_events
+               (tenant_id,ndr_id,awb,conversation_id,event_type,actor,details)
+               VALUES (%s,%s,%s,%s,'tms_write_rejected','tms',%s)""",
+            (
+                action["tenant_id"],
+                action["ndr_id"],
+                action["awb"],
+                chat,
+                Jsonb({"action_id": str(action["id"]), "http_status": status}),
+            ),
+        )
+        # Never send an opt-out receipt or interrupt a staff conversation.
+        if case and action["kind"] != "opt_out" and case["state"] == "processing":
+            replies = handoff(db, case, "write_rejected_review", notice=notify)
+            if replies:
+                return replies[0]["text"]
+    return "skipped"
+
+
 def dispatch(db, client, tenant, action_id, *, notify=False):
     """Try one queued action. Unverified results stay uncertain for reconciliation."""
     with db.cursor(row_factory=dict_row) as cur:
@@ -134,6 +171,24 @@ def dispatch(db, client, tenant, action_id, *, notify=False):
                           WHERE id=%s AND status='uncertain'""",
                 (a["id"],),
             )
+    # Check again before a confirmed write, including worker retries.
+    # A timeout is never evidence that an order is open.
+    if notify and kind != "opt_out" and not verified:
+        if a["status"] == "pending":
+            shipment = conv.shipment(client, a["awb"])
+        if not isinstance(shipment, dict) or shipment.get("awb") != a["awb"] or not shipment.get("status"):
+            uncertain()
+            return "uncertain"
+        if conv.closed(shipment):
+            return conv.stop_closed_write(db, a, notify)
+        if not db.execute(
+            """SELECT 1 FROM conversations c JOIN ndr_events n USING(tenant_id,ndr_id,awb)
+               WHERE c.id=%s AND c.state='processing' AND c.handled_by='bot'
+               AND NOT EXISTS (SELECT 1 FROM opt_outs o WHERE o.tenant_id=n.tenant_id
+                               AND o.phone_hash=n.phone_hash)""",
+            (a["conversation_id"],),
+        ).fetchone():
+            return "skipped"
     if not verified and kind == "reattempt" and notify:
         from datetime import date
 
@@ -149,6 +204,8 @@ def dispatch(db, client, tenant, action_id, *, notify=False):
                 json=a["payload"],
                 headers={"Idempotency-Key": str(a["idempotency_key"])},
             )
+            if result.status_code in (400, 401):
+                return reject_write(db, a, result.status_code, notify)
             shipment = result.raise_for_status().json()
             verified = matches(a, shipment)
         except (httpx.HTTPError, ValueError, AttributeError):
@@ -191,6 +248,10 @@ def dispatch(db, client, tenant, action_id, *, notify=False):
             ).fetchone()
             if notify and row and row[1] == "bot":
                 body = dialogue.completed(row[0], kind, a["payload"], shipment)
+                if kind == "address":
+                    followup = conv.after_address(db, a, row[0])
+                    if followup:
+                        body += " " + followup
                 db.execute(
                     "INSERT INTO messages(conversation_id,sender,body) VALUES (%s,'ai',%s)",
                     (a["conversation_id"], body),

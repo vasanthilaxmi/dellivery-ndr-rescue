@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dellivery · NDR regression report</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:#162b40;font:16px/1.5 system-ui,sans-serif}main{max-width:1160px;margin:auto;padding:26px}
+.top{background:#102c40;color:#f6fcff;border-radius:16px;padding:30px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,42px);letter-spacing:-.03em;line-height:1.12;margin:10px 0}small,h3,.tag{font-size:12px;letter-spacing:.08em;font-weight:750;text-transform:uppercase}small{color:#75e5c5}h2{font-size:20px;line-height:1.3;margin:12px 0 16px}h3{color:#476078;margin-bottom:6px}p{margin-top:8px}
+.stats,header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.stats{margin:20px 0;gap:24px}.stats div{min-width:80px;color:#c2d6e9}strong{display:block;color:white;font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
+.explain{padding:16px 4px;color:#3a5268;font-size:15px}
+input,select,button{border:1px solid #bbcbd6;font:inherit;padding:8px 12px;border-radius:7px;min-width:0;background:white;color:#152d41}button{cursor:pointer}input{flex:1;min-width:170px}nav{padding:12px 0;position:sticky;top:0;background:#f3f6f9}output{font-size:14px}
+article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 16px;padding:22px;overflow-wrap:anywhere;scroll-margin-top:80px}header{font-size:14px;color:#466278}header b{color:#102c40;font-family:monospace}.tag{padding:4px 9px;background:#fef1cf;color:#795200;border-radius:6px}.PASS{background:#daf6ec;color:#105e4f}.FAIL,.ERROR{background:#fee7e5;color:#862e22}.grid{display:grid;grid-template-columns:.85fr 1fr 1.3fr;gap:24px}section{font-size:15px}.note{background:#f1f5f9;border-left:3px solid #8aa8bf;padding:10px}
+@media(max-width:750px){main{padding:12px}.grid{display:block}section+section{margin-top:12px}.top,article{padding:16px}nav{position:static}input{flex-basis:100%}nav{gap:6px}select,button{font-size:14px;padding:8px}.stats{gap:14px}}
+@media print{nav{display:none}article{break-inside:avoid}.top,.top *,strong,small{background:white;color:black}main{padding:0}.grid{display:block}h3{margin-top:8px}}
+</style>
+<main>
+<div class="top"><small>Dellivery &nbsp; / &nbsp; NDR Rescue</small>
+<h1>Conversation and recovery tests</h1>
+<p>@TOTAL@ checklist scenarios · FastAPI and PostgreSQL · Simulated courier</p>
+<div class="stats">@STATS@</div><div>@PRIORITIES@</div></div>
+<div class="explain">
+<b>How to read this report</b>
+<p>Each case compares a scripted conversation or system event with the uploaded checklist. P0 is the higher priority. A failure can reflect a single missing reply even when the shipment is safe. Grey notes suggest what to check. These results do not predict the competition score.</p>
+<p>The default date is 23 Dec 2026 in India. Tests supply confirmations or missing slots where needed. The courier, timeouts and rate-limit clock are simulated. Console checks use the API. Privacy checks cover captured Python logs and staff responses only. This run excludes browser rendering, external traces, live model calls and the hosted TMS.</p>
+<p>For policy review, compare the sheet’s expectations on STOP, abusive messages and webhooks with the brief. The brief permits polling alone. Review unintended returns and ignored opt-outs first.</p>
+</div>
+<nav aria-label="Filter scenarios">
+<input id="find" type="search" placeholder="Search case, input or reply" aria-label="Search cases">
+<select id="result" aria-label="Result"><option value="">All results</option><option>FAIL</option><option>PASS</option><option>UNSUPPORTED</option><option>ERROR</option><option>REVIEW</option></select>
+<select id="level" aria-label="Priority"><option value="">All priorities</option><option>P0</option><option>P1</option></select>
+<button id="reset">Clear</button><output id="count">@TOTAL@ shown</output>
+</nav>
+@CASES@
+</main>
+<script>
+const fields=['find','result','level'].map(id=>document.getElementById(id));
+const cards=Array.from(document.querySelectorAll('article'));
+function update(){
+const [word,state,priority]=fields.map(f=>f.value.trim());
+let visible=0;
+for(const card of cards){
+card.hidden=!!((priority&&card.dataset.level!==priority)||(state&&card.dataset.result!==state)||!card.textContent.toLowerCase().includes(word.toLowerCase()));
+if(!card.hidden)visible++;
+}
+document.getElementById('count').textContent=visible+' shown';
+}
+fields.forEach(f=>f.addEventListener('input',update));
+document.getElementById('reset').onclick=()=>{fields.forEach(f=>f.value='');update()};
+</script></html>
