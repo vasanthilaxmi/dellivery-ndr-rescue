@@ -111,6 +111,7 @@ One chat message from a customer, AI or operator.
 | `external_id` | `text` | — | Yes | — |
 | `sender` | `text` | — | No | — |
 | `body` | `text` | — | No | — |
+| `reply_language` | `text` | — | Yes | Explicit preference or auto on a language-only turn |
 | `is_reminder` | `boolean` | — | No | `false` |
 | `sent_at` | `timestamptz` | — | No | `clock_timestamp()` |
 
@@ -171,7 +172,7 @@ One event in the shipment’s operational history.
 | `occurred_at` | `timestamptz` | — | No | `clock_timestamp()` |
 | `details` | `jsonb` | — | No | `'{}'` |
 
-Events can precede a chat. Log model cost in llm_usage details using model, input_tokens, output_tokens and cost_inr. A delivery_confirmed event must come from actor tms. Record the verified delivery time from the shipment timeline.
+Events can precede a chat. The schema reserves llm_usage fields for future per-call billing. The dashboard currently uses the supplied total pilot cost in INR. A delivery_confirmed event must come from actor tms. Record the verified delivery time from the shipment timeline.
 
 ### 9. `brand_config`
 
@@ -185,7 +186,7 @@ Optional brand preferences within a tenant.
 | `languages` | `text[]` | — | No | `ARRAY['en','hi','hinglish','ta']` |
 | `allowed_actions` | `text[]` | — | No | `ARRAY['reattempt','address','prepaid','rto']` |
 
-Optional settings for future per-brand rules. This pilot uses the same templates and protections for all brands. STOP always applies.
+The service loads settings by tenant and brand. The tone controls the greeting. Unsupported languages and actions go to staff. STOP always applies.
 
 ## Views
 

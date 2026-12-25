@@ -106,6 +106,37 @@ def scheduling_words(text):
     return re.sub(r"\b[a-z]+\b", lambda m: _TERMS.get(m[0], m[0]), text.casefold())
 
 
+_LANGUAGE_NAMES = {
+    "english": "en", "अंग्रेजी": "en", "अंग्रेज़ी": "en", "ஆங்கிலம்": "en",
+    "hindi": "hi", "हिंदी": "hi", "हिन्दी": "hi", "இந்தி": "hi",
+    "hinglish": "hinglish", "हिंग्लिश": "hinglish",
+    "tamil": "ta", "தமிழ்": "ta", "तमिल": "ta",
+}
+
+
+def requested_language(text):
+    """Only standalone preferences. A language mention in an address is not a command."""
+    value = " ".join(text.casefold().replace("’", "'").split()).strip(" .!?,।")
+    if value in {"auto", "auto detect", "use automatic language detection",
+                 "switch to auto", "follow my language", "match my language"}:
+        return "auto"
+    value = re.sub(r"^(?:please|kindly)[, ]+", "", value)
+    value = re.sub(r"[, ]+(?:please|pls|only|from now on)$", "", value)
+    value = re.sub(r"[, ]+only$", "", value)
+    value = re.sub(
+        r"^(?:(?:i (?:want|need|would like|prefer) to|i'd like to|can we|can you|could you|lets|let's) )?(?:please )?"
+        r"(?:talk|speak|chat|reply|respond|answer|continue|communicate|switch|change|use)"
+        r"(?: (?:to me|with me|the language|my language|language))? (?:only )?(?:(?:to|in) )?"
+        r"|^(?:i (?:prefer|want|need|speak|only speak)(?: it)?(?: in)?|in) ", "", value,
+    )
+    value = re.sub(r" (?:mein|me|में)(?: (?:baat karo|bolo|reply karo|बात करो|बात करें|बोलो|जवाब दें))?$", "", value)
+    if value in {"தமிழில் பேசுங்கள்", "தமிழில் பதில் சொல்லுங்கள்", "தமிழில்"}:
+        return "ta"
+    if value in {"ஆங்கிலத்தில் பேசுங்கள்", "ஆங்கிலத்தில் பதில் சொல்லுங்கள்", "ஆங்கிலத்தில்"}:
+        return "en"
+    return _LANGUAGE_NAMES.get(value)
+
+
 def language(text, fallback):
     # An explicit script change also applies on the confirmation turn.
     if re.search("[஀-௿]", text):
@@ -126,7 +157,8 @@ def language(text, fallback):
         text.lower(),
     ):
         return "hinglish"
-    if re.search(r"\b(tomorrow|today|morning|evening|afternoon)\b", text.lower()):
+    if re.search(r"\b(tomorrow|today|morning|evening|afternoon|where is|when will|can you|can i|"
+                 r"could you|my parcel|my order|my shipment|i want|i need|please deliver)\b", text.lower()):
         return "en"
     return fallback if fallback in WORDS else "en"
 
@@ -171,6 +203,7 @@ def yes(text):
         "हां",
         "हाँ, सही है",
         "ஆம்",
+        "ஆமா",
         "ஆம், சரி",
     }
 
@@ -198,9 +231,45 @@ def parse_slot(text, current):
     return (day, window) if day and window else None
 
 
+_CLOCK = re.compile(
+    r"(?<![\d:])(?:(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\.?|"
+    r"([01]?\d|2[0-3]):([0-5]\d))(?![a-z\d:])", re.I,
+)
+
+
+def clock_window(text):
+    """Propose a broad window for an unambiguous clock time. Never promise a minute."""
+    found = list(_CLOCK.finditer(text))
+    if not found:
+        return text, None
+    qualifiers = re.sub(r"\bday after tomorrow\b|\b\d{4}-\d{2}-\d{2}\b", " ", text, flags=re.I)
+    if len(found) != 1 or re.search(
+        r"\b(?:between|after|before|until|except|only|exactly|by|from|or)\b|\d\s*[-–]\s*\d",
+        qualifiers, re.I,
+    ):
+        return text, "unclear"
+    match = found[0]
+    hour = int(match[4]) if match[4] else int(match[1]) % 12 + 12 * (match[3].lower() == "p")
+    slot = ("morning" if 6 <= hour < 12 else "afternoon" if 12 <= hour < 17
+            else "evening" if 17 <= hour < 22 else "unclear")
+    return (text[:match.start()] + " " + text[match.end():]).strip(), slot
+
+
+def replacement_day(text):
+    # Require both a rejected date and a different, explicit replacement.
+    relative = r"(?:day after tomorrow|today|tomorrow|aaj|kal|parson?)"
+    m = re.match(
+        rf"^(?:please[ ,]+)?(?:not|no) ({relative})[,; ]+(?:but )?({relative})\b",
+        text, re.I,
+    )
+    if m and m[1].lower() != m[2].lower():
+        return text[m.start(2):]
+    return text
+
+
 def parse_request(text, current):
     """Keep a recognized day even when the slot is missing or ambiguous."""
-    text = scheduling_words(text)
+    text = replacement_day(scheduling_words(text))
     # A rejected day is not a candidate. Require an explicit replacement day.
     relative = r"(?:day after tomorrow|today|tomorrow|aaj|kal|parson?)"
     text = re.sub(
@@ -213,12 +282,17 @@ def parse_request(text, current):
     text = re.sub(r"^(?:no|nahi|nahin|नहीं|இல்லை)\s*[,，:]\s*", "", text)
     if re.search(r"\b(no|not|never|cancel|don't|nahi|mat)\b|नहीं|வேண்டாம்", text):
         return None, None
+    text, clock = clock_window(text)
+    if clock == "unclear":
+        return None, None
     hits = {
         SLOTS[i]
         for words in WORDS.values()
         for i, w in enumerate(words)
         if re.search(r"(?<![a-z])" + w + r"(?![a-z])", text)
     }
+    if clock:
+        hits.add(clock)
     window = hits.pop() if len(hits) == 1 else None
     days = set()
     sunday = r"\braviva{1,2}r\b|रविवार|इतवार|ஞாயிறு|ஞாயிற்றுக்கிழமை"

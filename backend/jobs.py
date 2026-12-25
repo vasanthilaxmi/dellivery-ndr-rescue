@@ -151,7 +151,9 @@ def scheduler(database, client, secret, poll, enabled):
         stop = Event()
 
         def loop(task, period):
-            while not stop.wait(period):
+            delay = 0 if task is poll else period
+            while not stop.wait(delay):
+                delay = period
                 try:
                     with database() as db:
                         task(db)

@@ -96,10 +96,12 @@ CREATE TABLE messages (
     UNIQUE (conversation_id, external_id),
     sender          text NOT NULL CHECK (sender IN ('customer','ai','ops')),
     body            text NOT NULL CHECK (btrim(body) <> ''),
+    reply_language text CHECK (reply_language IN ('auto','en','hi','hinglish','ta')),
     is_reminder     boolean NOT NULL DEFAULT false,
     sent_at         timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK (NOT is_reminder OR sender = 'ai')
 );
+CREATE INDEX chat_language_choice ON messages (conversation_id, id DESC) WHERE reply_language IS NOT NULL;
 CREATE INDEX chat_history ON messages (conversation_id, id);
 CREATE UNIQUE INDEX one_reminder_message ON messages (conversation_id) WHERE is_reminder;
 

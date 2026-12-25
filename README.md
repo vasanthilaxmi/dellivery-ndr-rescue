@@ -1,6 +1,6 @@
 # Dellivery NDR Rescue
 
-A Vue 3 chat and staff desk for failed shipments. FastAPI interprets customer messages, PostgreSQL stores each decision and HTTPX applies confirmed changes to the Dellivery sandbox. The local simulator needs no courier key or paid model. The agent uses explicit language rules and templates.
+A Vue 3 chat and staff desk for failed shipments. FastAPI interprets customer messages, PostgreSQL stores each decision and HTTPX applies confirmed changes to the Dellivery sandbox. The local simulator needs no courier key or paid model. The assistant combines local validation and templates with optional Groq interpretation and follow-up questions.
 
 ## Start on Windows
 
@@ -15,9 +15,27 @@ python -m venv .venv
 
 Open [the desk](http://127.0.0.1:8000). Sign in with the value of `OPS_PASSWORD` in your private `.env` file, excluding quotes. A new database has no cases yet. Choose a reason and language and click **New case**. The Vue bundle is included.
 
-**Upgrading from the first Dellivery-Flow ZIP**. Stop the old server. Back up the database and keep the existing `.env` in the project root. Replace the project files and run the last three commands above. Setup adds the encrypted address draft column, leaves existing rows in place and generates a staff password if absent. Keep your original `APP_SECRET`. Simulated TMS shipments live in memory, so create a new simulator case after restarting.
+**Upgrading from the first Dellivery-Flow ZIP**. Stop the old server. Back up the database and keep the existing `.env` in the project root. Install the changes and run the last three commands above. Setup adds the address draft and reply language columns, leaves existing rows in place and generates a staff password if absent. Keep your original `APP_SECRET`. Simulated TMS shipments live in memory, so create a new simulator case after restarting.
 
 Setup uses PostgreSQL on 127.0.0.1 port 5432 and asks for a database login with permission to create the local database `ndr_flow`. If you already have an empty database, supply `DATABASE_URL` in `.env` before setup. If setup fails, fix the error before running Uvicorn. A server can display HTML even when PostgreSQL is unavailable. Only databases that predate the decision index need `db/migrations/002_decisions.sql`.
+
+## Language, privacy and external AI
+
+The initial greeting follows the failed delivery record or the demo settings. Customers can pick English, Hindi, Hinglish, Tamil or Auto, or send a standalone preference such as “I want in English”. A preference changes subsequent bot replies without confirming a shipment action.
+
+Set `DELIVERY_AI=true` and `GROQ_API_KEY` privately to enable the direct Groq API. The local courier simulator and Groq are independent. Use `python -m backend.delivery_ai --live` to check a synthetic calendar question. This uses provider quota. For an offline check set `DELIVERY_AI=false`, use a disposable local test database and run `python verify_groq.py`.
+
+The server filters eligible text with a public vocabulary and excludes detected private inputs. Groq can receive the remaining words, language, pending action type, relevant date or slot, the IST calendar and a verified fact for an optional follow-up. The application keeps courier keys and raw chat history local. Filtering is conservative but cannot guarantee that every name or unusual address is recognized. Use synthetic data only.
+
+Groq interprets free-form requests and can suggest a question or request a scoped lookup. Python validates actions, confirmation, delivery limits and courier results. Ambiguous, unavailable or rate-limited model calls fall back to local handling. The default process limits are five calls per rolling minute and 85 per rolling day, configurable through `GROQ_CALLS_PER_MINUTE` and `GROQ_CALLS_PER_DAY`. A restart resets the counters. They do not enforce account billing limits.
+
+A stated time is a suggestion for a window in IST. The pilot assumes 06:00–11:59 for morning, 12:00–16:59 for afternoon and 17:00–21:59 for evening. The customer confirms the window. No exact time is promised. Explicit requests to stop contact suppress bot replies, staff replies and reminders.
+
+## Brand policy and cost
+
+Optional `brand_config` rows are scoped by tenant and brand. The first configured language is the initial fallback. Unsupported language requests and disallowed changes go to staff. A new action is checked again at confirmation. Existing confirmed requests keep their reconciliation logic. STOP always works. The tone controls the greeting only. Supported values are polite, friendly and formal.
+
+The desk counts distinct shipments with a verified recovery and a later TMS delivery. Set `PILOT_COST_INR` to the actual cumulative operating cost for the same staff tenant and period, including any model, hosting and staff costs. The desk divides the supplied amount by verified rescues. Missing costs and zero rescues display Pending. There is no automated billing import. The delivered-event format still needs confirmation on a delivered sandbox shipment.
 
 ## Try the main flows
 
@@ -37,7 +55,7 @@ For a quick reminder demo set `REMINDER_SECONDS=15` and `HANDOFF_SECONDS=30` in 
 
 ## Sandbox and evaluation
 
-Set `TMS_API_KEY` privately on the server and restart to switch the staff desk to a sandbox tenant. Enter an open AWB. Confirmations change that test shipment. Optional `POLL_TMS=true` scans the open feed across pages. It uses the same 30 requests per minute budget as chat. Leave polling off during a focused demo. New cases are recorded in web chat. Distributing the private chat link to a real customer is outside this demo.
+Set `TMS_API_KEY` privately on the server and restart to switch the staff desk to a sandbox tenant. Enter an open AWB. Confirmations change that test shipment. The Render Blueprint enables `POLL_TMS=true`. With a staff sandbox key the worker scans all pages on startup and waits 60 seconds between scans. Local polling is opt-in. It uses the same 30 requests per minute budget as chat. Leave polling off during a focused demo. New cases are recorded in web chat. Distributing the private chat link to a real customer is outside this demo.
 
 Set `ENABLE_EVAL=true` to enable both POST hooks. Each test supplies its own key. The web key is never substituted. With the flag off the two routes are absent.
 
@@ -62,6 +80,6 @@ The included tests also cover competing decisions, duplicate messages, expiry an
 
 ## Read the code
 
-Start with [architecture](ARCHITECTURE.md), [database field guide](docs/DATABASE.md), [diagram](output/pdf/Dellivery-ERD.pdf), [discovery](docs/discovery.md) and [manual deployment](docs/deploy.md). To rebuild the frontend, run `npm ci` then `npm run build` inside `frontend`. Edit `src.js` and `index.html`. The bundled `app.js` is generated.
+Start with [architecture](ARCHITECTURE.md), [database field guide](docs/DATABASE.md), [discovery](docs/discovery.md) and [manual deployment](docs/deploy.md). To rebuild the frontend, run `npm ci` then `npm run build` inside `frontend`. Edit `src.js` and `index.html`. The bundled `app.js` is generated.
 
-Use synthetic sandbox data only. Raw chat messages and confirmed action payloads remain in the private database. The staff view masks recognized sensitive details. No external language model receives customer text. No public deployment is included.
+Use synthetic sandbox data only. Raw chat messages and confirmed action payloads remain in the private database. The staff view masks recognized sensitive details. When enabled, Groq receives a filtered version of eligible messages and limited delivery context. Do not include secrets, personal data, or private links in examples or bug reports.

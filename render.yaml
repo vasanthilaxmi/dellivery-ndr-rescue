@@ -14,7 +14,17 @@ services:
       - key: ENABLE_EVAL
         value: "true"
       - key: POLL_TMS
-        value: "false"
+        value: "true"
+      - key: TMS_API_KEY
+        sync: false
+      - key: DELIVERY_AI
+        value: "true"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_CALLS_PER_MINUTE
+        value: "5"
+      - key: GROQ_CALLS_PER_DAY
+        value: "85"
       - key: DATABASE_URL
         sync: false
       - key: APP_SECRET

@@ -287,6 +287,24 @@ const app = createApp({
         await this.reload(d.conversation_id);
       });
     },
+    async chooseLanguage(select) {
+      const phrases = {
+        auto: "Use automatic language detection",
+        en: "Please reply in English",
+        hi: "हिंदी में जवाब दें",
+        ta: "தமிழில் பதில் சொல்லுங்கள்",
+        hinglish: "Hinglish mein reply karo",
+      };
+      const text = phrases[select.value];
+      if (this.busy || !this.chat || this.ops || this.human || this.stopped || !text) return;
+      const id = this.chat.id;
+      // This preference is a chat message, separate from the unsent draft or booking.
+      await this.run(async () => {
+        await api("chat/" + id + "/messages", { text, external_id: crypto.randomUUID() });
+        if (this.chat?.id === id) await this.reload(id);
+      });
+      select.value = this.chat?.reply_language || "auto";
+    },
     async send(value) {
       if (!this.chat || !value.trim()) return;
       await this.run(async () => {

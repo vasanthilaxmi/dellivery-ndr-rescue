@@ -7,7 +7,7 @@ from urllib.parse import quote
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import address, dialogue, slots
+from . import address, brand_policy, dialogue, slots
 
 
 REPLIES = {
@@ -125,6 +125,9 @@ def malformed_pin(text):
 
 def window_word(text):
     value = slots.scheduling_words(text).strip(" .,!?।")
+    rest, clock = slots.clock_window(value)
+    if rest in ("", "at", "around") and clock in slots.SLOTS:
+        return clock
     for words in slots.WORDS.values():
         if value in words:
             return slots.SLOTS[words.index(value)]
@@ -149,7 +152,7 @@ def previous_day(db, chat):
            WHERE conversation_id=%s AND event_type='slot_window_requested'
            AND occurred_at > now()-interval '30 minutes'
            AND details->>'prompt_id' = (
-               SELECT id::text FROM messages WHERE conversation_id=%s
+               SELECT id::text FROM messages WHERE conversation_id=%s AND reply_language IS NULL
                ORDER BY id DESC OFFSET 1 LIMIT 1)
            ORDER BY id DESC LIMIT 1""",
         (chat, chat),
@@ -222,6 +225,10 @@ def after_address(db, action, lang):
     payload = row[0]
     if not slots.allowed(date.fromisoformat(payload["date"]), slots.today()):
         return slots.reply(lang, 3)
+    brand = db.execute("SELECT brand FROM ndr_events WHERE tenant_id=%s AND ndr_id=%s",
+                       (action["tenant_id"], action["ndr_id"])).fetchone()[0]
+    if "reattempt" not in brand_policy.load(db, action["tenant_id"], brand).actions:
+        return ""
     args = (action["tenant_id"], action["ndr_id"], action["awb"], chat)
     created = db.execute(
         """INSERT INTO actions(tenant_id,ndr_id,awb,conversation_id,kind,payload)

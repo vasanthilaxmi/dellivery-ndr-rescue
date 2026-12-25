@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 
-from . import access, address, dialogue, jobs, ops, privacy, slots
+from . import access, address, brand_policy, dialogue, jobs, ops, privacy, slots
 from . import conversation as conv
 from . import delivery_ai, delivery_tools
 from .recovery import append_customer, dispatch
@@ -200,6 +200,9 @@ def create_app(
                     "SELECT 1 FROM opt_outs WHERE tenant_id=%s AND phone_hash=%s",
                     (tenant, phone_hash),
                 ).fetchone()
+                policy = brand_policy.load(db, tenant, ndr.get("brand"))
+                if lang not in policy.languages:
+                    lang = policy.languages[0]
                 new = db.execute(
                     """INSERT INTO conversations(tenant_id,ndr_id,awb,language,state)
                     VALUES (%s,%s,%s,%s,%s) ON CONFLICT (tenant_id,ndr_id) DO NOTHING RETURNING id""",
@@ -223,13 +226,20 @@ def create_app(
                     reason = ndr["reason_code"]
                     if (
                         reason not in (*dialogue.GREET, "CUSTOMER_NOT_REACHABLE")
+                        or not policy.can_open(reason)
                         or shipment.get("status") != "NDR"
                     ):
                         replies = jobs.handoff(db, case)
                     else:
                         city = (shipment.get("address") or {}).get("city", "")
                         save_draft(db, chat, {"city": city})
-                        replies = say(db, chat, dialogue.opening(lang, reason))
+                        opening = dialogue.opening(lang, reason)
+                        if reason == "COD_NOT_READY":
+                            if "prepaid" not in policy.actions:
+                                opening = slots.reply(lang, 6)
+                            elif "reattempt" not in policy.actions:
+                                opening = dialogue.line(lang, "online_only")
+                        replies = say(db, chat, policy.greeting(lang, opening))
                         db.execute(
                             "INSERT INTO reminders(conversation_id,due_at) VALUES (%s,clock_timestamp()+make_interval(secs=>%s))",
                             (chat, max(1, int(os.getenv("REMINDER_SECONDS", "1800")))),
@@ -243,6 +253,9 @@ def create_app(
         )
 
     def propose(db, c, kind, payload, parent=None, *, ask=True, followup=None):
+        policy = brand_policy.load(db, c["tenant_id"], c["brand"])
+        if kind not in policy.actions or (followup and "reattempt" not in policy.actions):
+            return jobs.handoff(db, c)
         proposal = db.execute(
             """INSERT INTO actions(tenant_id,ndr_id,awb,conversation_id,kind,payload,replaces_action_id)
             VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
@@ -308,12 +321,18 @@ def create_app(
             return say(db, c["id"], slots.reply(c["language"], 5))
         return propose(db, c, "reattempt", payload, parent=latest[0])
 
-    def respond(db, c, text, code, available, snapshot, *, suggestion=None):
+    def respond(db, c, text, code, available, snapshot, *, policy, suggestion=None):
         """A new request can propose an action. Only the separate confirmation branch commits it."""
         chat, lang = c["id"], c["language"]
         kind, request = conv.classify(text)
         current = slots.today()
         day, window = slots.parse_request(request, current)
+        if suggestion is None:
+            requested = kind or ("reattempt" if day or window else None)
+        else:
+            requested = {"reschedule": "reattempt", "return": "rto"}.get(suggestion.intent, suggestion.intent)
+        if requested in ("address", "prepaid", "rto", "reattempt") and requested not in policy.actions:
+            return jobs.handoff(db, c)
         if suggestion is not None:
             action = suggestion.intent
             if action == "reschedule" and suggestion.day == "outside":
@@ -492,6 +511,30 @@ def create_app(
             event(db, c, "redirect")
         return say(db, chat, dialogue.line(lang, "redirect"))
 
+    def set_reply_language(db, c, choice, message_id):
+        chat = c["id"]
+        lang = c["language"] if choice == "auto" else choice
+        # While both rows are uncommitted, mark the pair as language-only.
+        # They are visible to the customer but are not shipment instructions.
+        day = conv.previous_day(db, chat)
+        db.execute("UPDATE messages SET reply_language=%s WHERE conversation_id=%s AND id=%s",
+                   (choice, chat, message_id))
+        db.execute("UPDATE conversations SET language=%s WHERE id=%s", (lang, chat))
+        body = dialogue.line(lang, "language_auto" if choice == "auto" else "language_selected")
+        if c["proposal_id"]:
+            prompt = dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"])
+            # Keep the address prefix intact for the existing staff privacy filter.
+            body = prompt if c["proposed_action"] == "address" else body + " " + prompt
+        elif day and slots.allowed(day, slots.today()):
+            body += " " + conv.reply(lang, "window", day=day.isoformat())
+        elif c["state"] == "open":
+            body += " " + dialogue.line(lang, "redirect")
+        db.execute(
+            "INSERT INTO messages(conversation_id,sender,body,reply_language) VALUES (%s,'ai',%s,%s)",
+            (chat, body, choice),
+        )
+        return [{"text": body}]
+
     def turn(chat, msg, evaluation=False):
         text = msg.text.strip()
         if msg.external_id is not None and not msg.external_id.strip():
@@ -503,9 +546,12 @@ def create_app(
         if unclear and (not text or len(msg.text) > 1000 or "\x00" in text):
             text = "[Empty or unsupported message]"
         with database() as db, jobs.incoming_reply(db, chat):
+            choice = None if stop or unclear else slots.requested_language(text)
             c = fetch(
                 db,
                 """SELECT c.*,t.tms_key_ciphertext,
+                          (SELECT NULLIF(reply_language,'auto') FROM messages WHERE conversation_id=c.id
+                           AND reply_language IS NOT NULL ORDER BY id DESC LIMIT 1) AS preferred_reply,
                           (SELECT id FROM actions WHERE conversation_id=c.id AND status='proposed') AS seen_proposal
                    FROM conversations c JOIN tenants t USING(tenant_id) WHERE c.id=%s""",
                 (chat,),
@@ -520,10 +566,11 @@ def create_app(
             suggestion = None
             snapshot = None
             private = not stop and not unclear and delivery_tools.other_shipment(text)
-            code = "" if private or unclear else address.pin(text)
+            preferred = c["preferred_reply"]
+            code = "" if private or unclear or choice else address.pin(text)
             available = False
             if (
-                not stop and not unclear and not private
+                not stop and not unclear and not private and not choice
                 and c["handled_by"] == "bot"
                 and c["state"] not in ("closed", "opted_out", "processing")
                 and not slots.yes(text)
@@ -564,9 +611,10 @@ def create_app(
                     except (httpx.HTTPError, ValueError):
                         available = None
             with db.transaction():
-                if not append_customer(
+                inserted = append_customer(
                     db, tenant, chat, "STOP" if stop else text, msg.external_id
-                ):
+                )
+                if not inserted:
                     return []
                 c = fetch(db, "SELECT * FROM conversation_context WHERE id=%s", (chat,))
                 if (
@@ -588,9 +636,21 @@ def create_app(
                 elif c["handled_by"] == "human" or c["state"] == "closed":
                     return []
                 else:
+                    policy = brand_policy.load(db, tenant, c["brand"])
+                    if choice and choice != "auto" and choice not in policy.languages:
+                        return jobs.handoff(db, c)
+                    if choice:
+                        return set_reply_language(db, c, choice, inserted[0])
+                    if c["version"] != initial_version + 1:
+                        # A concurrent language selection may have won the contact lock.
+                        preferred = db.execute(
+                            """SELECT NULLIF(reply_language,'auto') FROM messages WHERE conversation_id=%s
+                               AND reply_language IS NOT NULL ORDER BY id DESC LIMIT 1""", (chat,),
+                        ).fetchone()
+                        preferred = preferred[0] if preferred else None
                     if private or unclear:
                         if private:
-                            msg_lang = slots.language(text, c["language"])
+                            msg_lang = preferred or slots.language(text, c["language"])
                             return say(db, chat, delivery_tools.render("private", msg_lang, slots.today()))
                         return say(db, chat, dialogue.line(c["language"], "short_text"))
                     if suggestion is not None:
@@ -599,9 +659,11 @@ def create_app(
                             if c["proposal_id"]:
                                 return [{"text": dialogue.prompt(c["language"], c["proposed_action"], c["pending_outcome"])}]
                             return []
-                        lang = suggestion.language
+                        lang = preferred or suggestion.language
                     else:
-                        lang = slots.language(text, c["language"])
+                        lang = preferred or slots.language(text, c["language"])
+                    if lang not in policy.languages:
+                        return jobs.handoff(db, c)
                     if lang != c["language"]:
                         db.execute(
                             "UPDATE conversations SET language=%s WHERE id=%s",
@@ -649,16 +711,21 @@ def create_app(
                     ):
                         # The customer gave both the instruction and the slot. Reuse
                         # the usual pending-action, retry and verification path.
-                        propose(db, c, "reattempt", slots.booking_payload(direct), ask=False)
+                        denied = propose(db, c, "reattempt", slots.booking_payload(direct), ask=False)
+                        if denied is not None:
+                            return denied
                         c = fetch(db, "SELECT * FROM conversation_context WHERE id=%s", (chat,))
                     elif not (slots.yes(text) and c["proposal_id"]):
-                        return respond(db, c, text, code, available, snapshot, suggestion=suggestion)
+                        return respond(db, c, text, code, available, snapshot, policy=policy, suggestion=suggestion)
                     elif initial_proposal != c["proposal_id"]:
                         # A concurrent yes cannot approve the next step of a combined request.
                         return [{"text": dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"])}]
                     kind, payload = c["proposed_action"], c["pending_outcome"]
                     if msg.proposal_id and msg.proposal_id != c["proposal_id"]:
                         return say(db, chat, dialogue.prompt(lang, kind, payload))
+                    if kind not in policy.actions:
+                        # A brand may have changed its permissions after the initial prompt.
+                        return jobs.handoff(db, c)
                     if kind == "reattempt" and not slots.allowed(
                         date.fromisoformat(payload["date"]), slots.today()
                     ):
@@ -739,6 +806,8 @@ def create_app(
         with database() as db, db.cursor(row_factory=dict_row) as cur:
             row = cur.execute(
                 """SELECT c.tenant_id,c.awb,c.brand,c.reason_code,c.state,c.language,c.handled_by,c.proposal_id,c.proposed_action,c.outcome,
+                COALESCE((SELECT reply_language FROM messages WHERE conversation_id=c.id
+                          AND reply_language IS NOT NULL ORDER BY id DESC LIMIT 1),'auto') AS reply_language,
                 EXISTS(SELECT 1 FROM opt_outs o WHERE o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash) stopped
                 FROM conversation_context c JOIN ndr_events n USING(tenant_id,ndr_id,awb) WHERE c.id=%s""",
                 (chat,),

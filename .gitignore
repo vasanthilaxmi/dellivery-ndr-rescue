@@ -10,3 +10,20 @@ node_modules/
 upload/
 tmp/
 *.zip
+# Local migration helpers and generated QA reports
+/conv_check.py
+/date_check.py
+/tms_check.py
+/groq_check.py
+/groq_400_fix.py
+/ai_mcp_check.py
+/case_review_check.py
+/delivery_chat_update.py
+/reply_language_update.py
+/wide_layout.py
+/submission_update.py
+/lang_safe_edge_check.py
+/TMS-*.patch
+/checklist/Dellivery-test-results.html
+/.ruff_cache/
+

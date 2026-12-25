@@ -484,6 +484,36 @@ footer {
 .tools select {
   font-size: 14px;
 }
+.case-setting {
+  display: grid;
+  gap: 4px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.tools:has(.case-setting) {
+  align-items: end;
+}
+.tools:has(.case-setting) > .eyebrow {
+  align-self: center;
+}
+.reply-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 18px;
+  background: #f5faf9;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--sub);
+}
+.reply-choice select {
+  min-width: 0;
+  max-width: 60%;
+  padding: 5px 10px;
+  color: var(--jade);
+  font-size: 14px;
+}
 .manage {
   margin: 0 0 18px;
 }
@@ -496,6 +526,18 @@ footer {
   grid-template-columns: repeat(4, 1fr);
   gap: 16px;
   margin-bottom: 22px;
+}
+.rescue-cost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin: -5px 0 20px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.rescue-cost strong {
+  color: var(--jade);
+  margin-left: 4px;
 }
 .stats .card {
   padding: 18px 22px;
@@ -608,5 +650,33 @@ a {
   }
   .signout {
     margin-right: 5px;
+  }
+}
+
+/* Dellivery responsive workspace */
+nav, main {
+  width: calc(100% - clamp(24px, 5vw, 96px));
+  max-width: none;
+}
+.grid.guest {
+  max-width: none;
+}
+@media (min-width: 851px) {
+  .grid:not(.guest) {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 35%, 640px);
+  }
+  .bubble {
+    max-width: min(80%, 72ch);
+  }
+}
+@media (max-width: 850px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 1200px) {
+  .grid.guest .feed,
+  .grid.guest .compose {
+    padding-inline: max(24px, (100% - 1080px) / 2);
   }
 }

@@ -13,6 +13,18 @@ LINES = {
         "डिलीवरी के लिए क्या चाहिए? छोटा संदेश लिखें।",
         "டெலிவரிக்கு என்ன உதவி வேண்டும்? சுருக்கமாக எழுதுங்கள்.",
     ),
+    "language_selected": (
+        "I’ll reply in English.",
+        "Ab main Hinglish mein jawab dunga.",
+        "अब मैं हिंदी में जवाब दूँगा।",
+        "இனி தமிழில் பதிலளிப்பேன்.",
+    ),
+    "language_auto": (
+        "I’ll follow the language you use.",
+        "Aap jis language mein likhenge, main usi mein jawab dunga.",
+        "आप जिस भाषा में लिखेंगे, मैं उसी में जवाब दूँगा।",
+        "நீங்கள் எழுதும் மொழியில் பதிலளிப்பேன்.",
+    ),
     "review": (
         "I’ve sent this to our delivery team for review. You can still reply here.",
         "Delivery team ab is request ko dekhegi. Aap yahin reply kar sakte hain.",
@@ -60,6 +72,12 @@ LINES = {
         "Delivery ka pata update ho gaya.",
         "डिलीवरी का पता बदल दिया गया है।",
         "டெலிவரி முகவரி புதுப்பிக்கப்பட்டது.",
+    ),
+    "online_only": (
+        "Cash wasn’t ready. Would you like to switch to online payment?",
+        "Cash nahi tha. Online pay karna chahenge?",
+        "नकद तैयार नहीं था। क्या आप ऑनलाइन भुगतान करना चाहेंगे?",
+        "பணம் தயாராக இல்லை. ஆன்லைனில் செலுத்த விரும்புகிறீர்களா?",
     ),
     "cash": (
         "Cash wasn’t ready. Would you like to switch to online payment or choose another delivery time?",
@@ -183,7 +201,19 @@ def completed(lang, kind, payload, shipment):
 
 
 def stop(text):
-    text = " ".join(text.casefold().split())
+    """Recognize communication opt-outs without treating a landmark or parcel refusal as STOP."""
+    text = " ".join(text.casefold().replace("’", "'").split()).strip(" .!।,?")
+    text = re.sub(r"^(?:(?:please|pls|kindly)[, ]+)+", "", text)
+    text = re.sub(r"[, ]+(?:please|pls|now|anymore)$", "", text)
+    if re.fullmatch(
+        r"(?:(?:stop|quit) (?:calling|contacting|texting|messaging|phoning)(?: me)?"
+        r"|stop (?:all )?(?:calls|texts|messages|notifications)"
+        r"|stop sending (?:me )?(?:any |more )?(?:messages|texts|notifications)"
+        r"|(?:do not|don't|dont|never) (?:call|contact|text|message|phone) me(?: again)?"
+        r"|(?:(?:messages?|msgs?|calls?|phone|sms|contact) (?:karna |bhejna )?)?band (?:karo|kijiye|kar do)"
+        r"|(?:call|phone|message) mat (?:karo|karna)|बंद करो|कॉल मत करो)", text
+    ):
+        return True
     if re.fullmatch(
         r"(?:please )?(?:(?:messages?|msgs?) (?:mat bhej(?:o|na|iye)?|bhejna band karo)|"
         r"(?:don['’]?t|do not) (?:message me|send (?:me )?(?:any more )?messages)|"

@@ -41,6 +41,8 @@ def accept_proposal(db, tenant, chat, proposal, external_id=None, *, body="Yes")
             UPDATE actions a SET status='pending', confirmed_at=clock_timestamp()
             FROM conversations c JOIN ndr_events n USING (tenant_id,ndr_id,awb)
             WHERE a.conversation_id=c.id AND c.id=%s AND c.tenant_id=%s
+              AND NOT EXISTS (SELECT 1 FROM brand_config b WHERE b.tenant_id=n.tenant_id
+                              AND b.brand=n.brand AND NOT ('reattempt'=ANY(b.allowed_actions)))
               AND a.id=%s AND a.status='proposed' AND a.kind='reattempt'
               AND c.state='awaiting_confirmation' AND c.handled_by='bot'
               AND NOT EXISTS (SELECT 1 FROM opt_outs o WHERE o.tenant_id=c.tenant_id
@@ -269,10 +271,11 @@ def poll_delivery(db, client, tenant, awb):
     shipment before enabling it in production. Never infer delivery from a booking.
     """
     shipment = client.get("/v1/shipments/" + quote(awb, safe="")).raise_for_status().json()
-    if shipment.get("awb") != awb or shipment.get("status") != "DELIVERED":
+    if (not isinstance(shipment, dict) or shipment.get("awb") != awb
+            or shipment.get("status") != "DELIVERED" or not isinstance(shipment.get("timeline"), list)):
         return False
-    for entry in shipment.get("timeline") or []:
-        if entry.get("event") != "DELIVERED":
+    for entry in shipment["timeline"]:
+        if not isinstance(entry, dict) or entry.get("event") != "DELIVERED":
             continue
         try:
             when = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))

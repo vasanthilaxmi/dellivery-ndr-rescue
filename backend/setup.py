@@ -44,6 +44,7 @@ def setup():
                 "Earlier schema detected. Review db/migrations/002_decisions.sql before proceeding."
             )
         db.execute((root / "db/migrations/003_draft.sql").read_text(encoding="utf-8"))
+        db.execute((root / "db/migrations/004_reply_language.sql").read_text(encoding="utf-8"))
         if not os.getenv("OPS_PASSWORD"):
             env.touch(mode=0o600, exist_ok=True)
             set_key(str(env), "OPS_PASSWORD", secrets.token_urlsafe(18))

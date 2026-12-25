@@ -17,6 +17,7 @@
           <button v-if="staff" class="outline signout" @click="logout">
             Sign out</button
           ><small class="mode"
+            :title="config?.live ? 'Courier requests use the TMS sandbox.' : 'Demo shipments only. Chat AI is configured separately.'"
             ><i></i
             >{{ config?.live ? "TMS sandbox" : "Local simulator" }}</small
           >
@@ -84,7 +85,9 @@
                   required
                 /><button :disabled="busy">Open shipment</button>
               </form>
-              <template v-else>
+              <template v-else-if="!chat">
+                <span class="eyebrow">New demo case</span>
+                <label class="case-setting">Failure reason
                 <select aria-label="Failure reason" v-model="reason">
                   <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
                   <option value="FUTURE_DELIVERY_REQUESTED">
@@ -94,13 +97,17 @@
                   <option value="COD_NOT_READY">Cash unavailable</option>
                   <option value="CUSTOMER_REFUSED">Refused</option>
                 </select>
-                <select aria-label="Language" v-model="language">
+                </label>
+                <label class="case-setting">Greeting language
+                <select aria-label="Greeting language" v-model="language">
                   <option value="en">English</option>
                   <option value="hi">हिन्दी</option>
                   <option value="ta">தமிழ்</option>
                   <option value="hinglish">Hinglish</option>
                 </select>
-                <button class="outline" :disabled="busy" @click="start(true)">
+                </label>
+                <button class="outline" :disabled="busy" @click="start(true)"
+                  title="Start a separate demo case that simulates a lost courier response">
                   Test lost response
                 </button>
                 <button :disabled="busy" @click="start()">
@@ -128,6 +135,12 @@
                 <small>{{ label }}</small><strong>{{ value ?? "—" }}</strong>
               </div>
             </div>
+            <p class="rescue-cost">
+              <span>Verified rescues <strong>{{ metrics.rescued ?? 0 }}</strong></span>
+              <span>Cost per rescue
+                <strong>{{ metrics.cost_per_rescue_inr == null ? 'Pending' : '₹' + metrics.cost_per_rescue_inr.toFixed(2) }}</strong>
+              </span>
+            </p>
             <section class="card queue">
               <div class="filters">
                 <h2>Cases · {{ filtered.length }}</h2>
@@ -218,17 +231,17 @@
               >
                 Take over
               </button>
-              <button class="outline" v-if="!stopped" @click="makeInvite">
+              <button class="outline" v-if="!stopped && chat.state !== 'closed'" @click="makeInvite">
                 Create customer link
               </button>
               <input
-                v-if="invite"
+                v-if="invite && !stopped && chat.state !== 'closed'"
                 readonly
                 aria-label="Private customer link"
                 :value="invite"
                 @focus="$event.target.select()"
               />
-              <a v-if="invite" :href="invite" target="_blank" rel="noopener"
+              <a v-if="invite && !stopped && chat.state !== 'closed'" :href="invite" target="_blank" rel="noopener"
                 >Open private chat</a
               >
             </div>
@@ -260,6 +273,20 @@
                   </div>
                   <span class="pill">{{ status }}</span>
                 </div>
+                <label v-if="!ops && !human && !stopped && chat.state !== 'closed'"
+                       class="reply-choice">
+                  <span>Reply language</span>
+                  <select aria-label="Reply language"
+                          :value="chat.reply_language || 'auto'"
+                          :disabled="busy"
+                          @change="chooseLanguage($event.target)">
+                    <option value="auto">Auto · {{ {en: 'English', hi: 'हिन्दी', ta: 'தமிழ்', hinglish: 'Hinglish'}[chat.language] }}</option>
+                    <option value="en">English</option>
+                    <option value="hi">हिन्दी</option>
+                    <option value="hinglish">Hinglish</option>
+                    <option value="ta">தமிழ்</option>
+                  </select>
+                </label>
                 <div class="feed" ref="feed" aria-live="polite">
                   <template v-if="chat">
                     <div class="day">Shipment chat</div>
@@ -368,7 +395,7 @@
                       </button>
                     </template>
                   </div>
-                  <small v-if="ops && !human && !stopped"
+                  <small v-if="ops && !human && !stopped && chat.state !== 'closed'"
                     >Take over to reply as staff.</small
                   >
                   <form

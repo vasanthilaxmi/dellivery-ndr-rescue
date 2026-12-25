@@ -1,6 +1,8 @@
 """Staff actions are scoped to the browser tenant, never the evaluator's API key."""
 
+import os
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -8,6 +10,14 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from . import dialogue, jobs
+
+
+def cost_per_rescue(rescued):
+    """Manually supplied all-in INR spend for the same staff tenant and pilot period."""
+    value = os.getenv("PILOT_COST_INR", "").strip()
+    if not rescued or not re.fullmatch(r"[0-9]{1,12}(?:[.][0-9]{1,2})?", value):
+        return None
+    return float((Decimal(value) / rescued).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 class Reply(BaseModel):
@@ -40,6 +50,7 @@ def install(app, database, tenant_for_web, history, ticket):
                 if metrics["rescued"]
                 else None
             )
+            metrics["cost_per_rescue_inr"] = cost_per_rescue(metrics["rescued"])
             return {"cases": rows, "metrics": metrics}
 
     @app.get("/api/ops/{chat}")
@@ -48,7 +59,8 @@ def install(app, database, tenant_for_web, history, ticket):
 
     @app.post("/api/ops/{chat}/invite")
     def invite(chat: UUID):
-        if history(chat, True)["stopped"]:
+        case = history(chat, True)
+        if case["stopped"] or case["state"] in ("opted_out", "closed"):
             raise HTTPException(409, "Messaging stopped.")
         return {"ticket": ticket(chat)}
 

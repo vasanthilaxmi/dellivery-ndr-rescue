@@ -4,7 +4,7 @@ These checks used disposable shipments and synthetic contact data. No credential
 
 ## Automated checks
 
-- The PostgreSQL and FastAPI suite has 24 tests. Cases include simultaneous Yes messages, an invalidated proposal, dropped TMS responses, worker recovery, escalation, PIN corrections, tenant isolation, one reminder, takeover and STOP.
+- The original PostgreSQL and FastAPI suite has 24 tests. Additional checks cover contact suppression, language preferences, delivery windows, brand permissions and rescue costs. Cases include simultaneous Yes messages, an invalidated proposal, dropped TMS responses, worker recovery, escalation, PIN corrections, tenant isolation, one reminder, takeover and STOP.
 - The 300 supplied transcripts were replayed on a simulated courier with the clock fixed to 22 December 2026 IST. The parser was tuned on these examples. Hidden conversations remain untested.
 - The desktop and 390-pixel browser checks exercised staff login, a lost reply, a repeated confirmation, separate customer access, staff takeover, automatic refresh, STOP, and Hindi quick replies.
 

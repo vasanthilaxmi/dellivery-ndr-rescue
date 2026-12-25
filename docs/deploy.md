@@ -12,12 +12,14 @@ In the [Neon console](https://console.neon.tech/), choose Free, create a dedicat
 
 ## 3. Create the web service
 
-In the [Render dashboard](https://dashboard.render.com/), create a Blueprint from the repository. Check the preview. It should contain one **Free** Python web service. Stop if a charge or paid resource appears. The included render.yaml enables the evaluation routes and leaves automatic bulk polling off. It asks for three private variables.
+In the [Render dashboard](https://dashboard.render.com/), create a Blueprint from the repository. Check the preview. It should contain one **Free** Python web service. Stop if a charge or paid resource appears. The Blueprint enables evaluation, polling and AI. Supply the five private values below. Existing services need new secret values added manually in Environment. Never put a secret in the repository.
 
 | Variable | Value |
 |---|---|
 | DATABASE_URL | The Neon connection string including TLS settings. |
 | APP_SECRET | A fresh Fernet key. Generate it below and retain it across deployments. |
+| TMS_API_KEY | Dedicated staff sandbox key. The worker automatically creates chats from open NDRs. |
+| GROQ_API_KEY | A fresh private provider key. Restrict spending at the provider. |
 | OPS_PASSWORD | A new, long, random password for staff. Minimum 12 characters. |
 
 Run this command privately in the extracted directory after installing the dependencies. Copy the resulting key into the APP_SECRET field only.
@@ -26,14 +28,20 @@ Run this command privately in the extracted directory after installing the depen
 .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep TMS_API_KEY unset for a staff simulator and isolated live evaluation requests. To operate the desk against a real sandbox tenant, add only that tenant's test key to Render's private environment and restart. Avoid sharing the live desk password publicly. If a reviewer needs desk access, use a separate demo deployment or privately provided temporary credentials. The evaluation hooks require only the tester's own sandbox key.
+For an isolated local demo leave the staff TMS key empty. With a configured staff key, verify a real open NDR appears once. For a private AI test use synthetic data. In a simulator the lost-response button exercises recovery. In sandbox mode use an existing open shipment instead. Avoid sharing the live desk password publicly. If a reviewer needs desk access, use a separate demo deployment or privately provided temporary credentials. The evaluation hooks require only the tester's own sandbox key.
 
 ## 4. Verify before submitting
 
-1. Visit the HTTPS service URL and /health. Confirm unauthenticated visitors see staff sign-in. Sign in and run the lost-response example.
+1. Visit the HTTPS service URL and /health. Confirm unauthenticated visitors see staff sign-in. Sign in and verify the expected courier mode. Confirm that polling opens one chat per NDR and that a second scan sends no duplicate greeting.
 2. Generate a customer link and open it in a private browser. Test staff takeover, staff reply, auto-refresh and STOP.
 3. With RestFox, send both evaluation requests from the README using a disposable key and open AWB. Confirm exactly one matching courier event after a repeated Yes. Never put the key in a URL.
 4. Close all tabs for at least 20 minutes. Measure the next request and confirm overdue reminders run once on wake. Recheck availability and quotas through 31 January. Do not lock a submission until these checks pass.
+
+## Operational checks
+
+A successful health request proves the server responds. Verify database access by signing in and opening the desk. Validate Groq with a synthetic question and check that a natural-language reply produces the expected confirmation in the same chat. Test with a known delivered AWB before treating the rescue rate as verified. Confirm that status and a timestamped timeline event are both DELIVERED and that delivery follows the verified recovery.
+
+The worker creates and greets a web conversation. Sending the private link over an external messaging channel remains separate. A large backlog can exceed the 30-minute target under the shared courier quota. For a continuously running pilot, use an always-on service within an approved budget.
 
 ## Limits
 
