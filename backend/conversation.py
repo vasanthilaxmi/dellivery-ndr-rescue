@@ -81,6 +81,13 @@ def classify(text):
     """Resolve a correction before interpreting the word 'cancel' as a return."""
     value = " ".join(text.casefold().replace("’", "'").split()).strip(" .!।")
     kind = dialogue.intent(text)
+    if kind == "close_politely":
+        # Unrelated abuse still closes the chat. Never turn abuse into consent.
+        request = re.sub(r"\b(?:idiots?|useless|stupid|pagal|bekaar)\b", " ", value).strip(" ,.!?")
+        if (dialogue.intent(request) is None
+                and re.search(r"\b(?:deliver|send|reschedule|bhej\w*|anuppunga)\b|भेज|அனுப்ப", request)
+                and slots.parse_request(request, slots.today())[0]):
+            return None, request
     if kind in ("no_promise", "close_politely", "review"):
         return kind, text
     if re.search(r"\b(?:already (?:delivered|received|got it)|received (?:it|the parcel)|mil gaya hai)\b", value):
@@ -117,7 +124,7 @@ def malformed_pin(text):
 
 
 def window_word(text):
-    value = text.casefold().strip(" .,!?।")
+    value = slots.scheduling_words(text).strip(" .,!?।")
     for words in slots.WORDS.values():
         if value in words:
             return slots.SLOTS[words.index(value)]

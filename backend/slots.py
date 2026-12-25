@@ -82,16 +82,45 @@ def sunday_reply(lang, current):
     return templates[lang].format(days=options)
 
 
+# Only normalize delivery vocabulary for local scheduling. Unknown words stay unknown.
+_TAMIL_ROMAN = {
+    "innaiku": "today", "inniku": "today", "naalai": "tomorrow",
+    "naalaiku": "tomorrow", "naalaikku": "tomorrow", "nalaiku": "tomorrow",
+    "naalanniku": "day after tomorrow", "naalannikku": "day after tomorrow",
+    "naalanniki": "day after tomorrow", "kaalai": "morning", "kaalaila": "morning",
+    "madhiyam": "afternoon", "mathiyam": "afternoon", "maalai": "evening",
+    "maalaila": "evening", "anuppunga": "send", "vendam": "not", "venam": "not",
+}
+_HINGLISH = {
+    "kl": "kal", "prso": "parso", "prson": "parson", "sham": "shaam",
+    "nhi": "nahi", "nahin": "nahi", "bhjna": "bhejna", "bjna": "bhejna",
+}
+_TERMS = {**_TAMIL_ROMAN, **_HINGLISH}
+
+
+def roman_tamil(text):
+    return any(w in _TAMIL_ROMAN for w in re.findall(r"\b[a-z]+\b", text.lower()))
+
+
+def scheduling_words(text):
+    return re.sub(r"\b[a-z]+\b", lambda m: _TERMS.get(m[0], m[0]), text.casefold())
+
+
 def language(text, fallback):
+    # An explicit script change also applies on the confirmation turn.
+    if re.search("[஀-௿]", text):
+        return "ta"
+    if re.search("[ऀ-ॿ]", text):
+        return "hi"
     if fallback in WORDS and (
         yes(text)
         or re.fullmatch(r"\d{4}-\d{2}-\d{2} (morning|afternoon|evening)", text.lower())
     ):
         return fallback
-    if re.search("[஀-௿]", text):
+    if roman_tamil(text):
         return "ta"
-    if re.search("[ऀ-ॿ]", text):
-        return "hi"
+    if any(w in _HINGLISH for w in re.findall(r"\b[a-z]+\b", text.lower())):
+        return "hinglish"
     if re.search(
         r"\b(kal|parso[n]?|aaj|haan?|subah|shaam|dopahar|karo|hai|chahiye|nahi|bhej|galat)\b",
         text.lower(),
@@ -171,7 +200,13 @@ def parse_slot(text, current):
 
 def parse_request(text, current):
     """Keep a recognized day even when the slot is missing or ambiguous."""
-    text = text.casefold()
+    text = scheduling_words(text)
+    # A rejected day is not a candidate. Require an explicit replacement day.
+    relative = r"(?:day after tomorrow|today|tomorrow|aaj|kal|parson?)"
+    text = re.sub(
+        rf"^(?:(?:bhai|please)[ ,]+)?{relative}\s+(?:nahi|not)[ ,;:]+(?={relative}\b)",
+        "", text, count=1,
+    )
     # Ignore a past absence when the customer goes on to request a new slot.
     text = re.sub(r"\bnahi\s+(tha|thi|the)\b", "", text)
     # Only strip a standalone correction. "Nahi, parso shaam" replaces the old slot.
@@ -281,17 +316,21 @@ def date_question(text, day, window, current, lang):
     )
     outside = day and not allowed(day, current)
     if outside or (next_week and not day):
-        latest = max(available_days(current)).isoformat()
-        limits = {
-            "en": "The latest available delivery date is {last}. Which day and slot would you like? Sundays are unavailable.",
-            "hinglish": "Aakhri delivery date {last} hai. Sunday chhodkar kaunsa din aur slot chahiye?",
-            "hi": "आखिरी उपलब्ध तारीख {last} है। रविवार छोड़कर कौन सा दिन और समय चाहिए?",
-            "ta": "கடைசி டெலிவரி தேதி {last}. ஞாயிறு தவிர எந்த நாள் மற்றும் நேரம் வேண்டும்?",
-        }
-        return limits[lang].format(last=latest)
+        return limit_reply(lang, current)
     if (vague or next_week) and not (day and window):
         return reply(lang, 6)
     return None
+
+
+def limit_reply(lang, current):
+    latest = max(available_days(current)).isoformat()
+    limits = {
+        "en": "The latest available delivery date is {last}. Which day and slot would you like? Sundays are unavailable.",
+        "hinglish": "Aakhri delivery date {last} hai. Sunday chhodkar kaunsa din aur slot chahiye?",
+        "hi": "आखिरी उपलब्ध तारीख {last} है। रविवार छोड़कर कौन सा दिन और समय चाहिए?",
+        "ta": "கடைசி டெலிவரி தேதி {last}. ஞாயிறு தவிர எந்த நாள் மற்றும் நேரம் வேண்டும்?",
+    }
+    return limits[lang].format(last=latest)
 
 
 def reply(lang, index, payload=None):

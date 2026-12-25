@@ -2,7 +2,7 @@
 
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from threading import Event, Thread
 
 import httpx
@@ -63,6 +63,17 @@ def locked_chat(db, chat):
         ).fetchone()
 
 
+@contextmanager
+def incoming_reply(db, chat):
+    # Shared session marker, separate from the contact/row locks. The timer
+    # never waits on it. No database transaction is held open during HTTP.
+    db.execute("SELECT pg_advisory_lock_shared(7319, hashtext(%s::text))", (chat,))
+    try:
+        yield
+    finally:
+        db.execute("SELECT pg_advisory_unlock_shared(7319, hashtext(%s::text))", (chat,))
+
+
 def timers(db):
     due = db.execute("""SELECT conversation_id FROM reminders_ready UNION
          SELECT r.conversation_id FROM reminders r JOIN conversations c ON c.id=r.conversation_id
@@ -71,6 +82,11 @@ def timers(db):
         with db.transaction():
             c = locked_chat(db, chat)
             if c["first_reply_at"] or c["handled_by"] != "bot" or c["state"] != "open":
+                continue
+            # A reply may already be queued behind the worker's contact lock.
+            if not db.execute(
+                "SELECT pg_try_advisory_xact_lock(7319, hashtext(%s::text))", (chat,)
+            ).fetchone()[0]:
                 continue
             if db.execute(
                 "SELECT 1 FROM reminders_ready WHERE conversation_id=%s", (chat,)

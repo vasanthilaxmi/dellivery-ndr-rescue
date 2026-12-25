@@ -7,6 +7,12 @@ from . import slots
 # Column order follows the supported languages.
 LANGS = ("en", "hinglish", "hi", "ta")
 LINES = {
+    "short_text": (
+        "Please send a short text describing what you need for this delivery.",
+        "Delivery ke liye kya chahiye? Chhote message mein batayein.",
+        "डिलीवरी के लिए क्या चाहिए? छोटा संदेश लिखें।",
+        "டெலிவரிக்கு என்ன உதவி வேண்டும்? சுருக்கமாக எழுதுங்கள்.",
+    ),
     "review": (
         "I’ve sent this to our delivery team for review. You can still reply here.",
         "Delivery team ab is request ko dekhegi. Aap yahin reply kar sakte hain.",
@@ -143,6 +149,28 @@ def prompt(lang, kind, payload):
     return line(lang, kind + "_confirm", value)
 
 
+def schedule_text(db, chat, lang, payload, default, *, completed=False):
+    if lang != "ta":
+        return default
+    # A short yes may follow the slot request. Explicit Tamil script takes priority.
+    rows = db.execute(
+        """SELECT body FROM messages WHERE conversation_id=%s AND sender='customer'
+           ORDER BY id DESC LIMIT 3""", (chat,),
+    ).fetchall()
+    for (text,) in rows:
+        if re.search("[஀-௿]", text):
+            break
+        if slots.roman_tamil(text):
+            window = ("kaalai", "madhiyam", "maalai")[slots.SLOTS.index(payload["slot"])]
+            when = f"{payload['date']} {window}"
+            if completed:
+                return f"{when} delivery urudhi seiyyappattadhu."
+            return f"{when} delivery seiyalama? Urudhi seiya 'sari' endru sollunga."
+        if not slots.yes(text):
+            break
+    return default
+
+
 def completed(lang, kind, payload, shipment):
     if kind == "reattempt":
         return slots.reply(lang, 2, payload)
@@ -155,6 +183,15 @@ def completed(lang, kind, payload, shipment):
 
 
 def stop(text):
+    text = " ".join(text.casefold().split())
+    if re.fullmatch(
+        r"(?:please )?(?:(?:messages?|msgs?) (?:mat bhej(?:o|na|iye)?|bhejna band karo)|"
+        r"(?:don['’]?t|do not) (?:message me|send (?:me )?(?:any more )?messages)|"
+        r"(?:मैसेज|संदेश) (?:मत भेज(?:ो|ना|ें)|भेजना बंद करो)|"
+        r"(?:மெசேஜ்|செய்தி) அனுப்பாதீ(?:ங்க|ர்கள்)|(?:message|msg) anuppatheenga)"
+        r"(?: please)?[.!। ]*", text
+    ):
+        return True
     return bool(
         re.fullmatch(
             r"(?:stop(?:\s+(?:bhejna band karo|messaging(?: me)?|messages?|sending messages))?|unsubscribe|do not contact me|संदेश बंद करें|நிறுத்து)[!.। ]*",
@@ -171,6 +208,8 @@ def intent(text):
         s,
     ):
         return "close_politely"
+    if re.search(r"(?:கேன்சல்|கேன்செல்|ரத்து|திருப்பி|\bcancel\b).*(?:வேண்டாம்|பண்ணாத|செய்யாத|அனுப்பாத)", s):
+        return "redirect"
     if re.search(r"refund|discount|free delivery|cashback|छूट|रिफंड|தள்ளுபடி|பணம் திரும்ப", s):
         return "no_promise"
     if re.search(r"\b(human|operator|talk to someone|staff|speak to an agent)\b|इंसान|ஊழியர்", s):
@@ -186,7 +225,7 @@ def intent(text):
     ):
         return "redirect"
     if re.search(
-        r"\b(cancel|return|refuse|wapas|rto|not ordered|never ordered|never placed|didn.t order|did not order|don.t want|do not want|nahi chahiye)\b|वापस|रद्द|नहीं चाहिए|रिटर्न|திருப்பி|ரத்து|ஆர்டர் செய்யவில்லை",
+        r"\b(cancel|return|refuse|wapas|rto|not ordered|never ordered|never placed|didn.t order|did not order|don.t want|do not want|nahi chahiye)\b|वापस|रद्द|नहीं चाहिए|रिटर्न|திருப்பி|ரத்து|கேன்சல்|கேன்செல்|ஆர்டர் செய்யவில்லை",
         s,
     ):
         return "rto"

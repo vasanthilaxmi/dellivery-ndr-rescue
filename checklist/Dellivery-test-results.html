@@ -17,7 +17,7 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
 <div class="top"><small>Dellivery &nbsp; / &nbsp; NDR Rescue</small>
 <h1>Conversation and recovery tests</h1>
 <p>53 checklist scenarios · FastAPI and PostgreSQL · Simulated courier</p>
-<div class="stats"><div><strong>42</strong>Pass</div><div><strong>10</strong>Fail</div><div><strong>1</strong>Unsupported</div></div><div>P0 · 4 fail, 30 pass, 1 unsupported<br>P1 · 6 fail, 12 pass</div></div>
+<div class="stats"><div><strong>51</strong>Pass</div><div><strong>1</strong>Fail</div><div><strong>1</strong>Unsupported</div></div><div>P0 · 1 fail, 33 pass, 1 unsupported<br>P1 · 18 pass</div></div>
 <div class="explain">
 <b>How to read this report</b>
 <p>Each case compares a scripted conversation or system event with the uploaded checklist. P0 is the higher priority. A failure can reflect a single missing reply even when the shipment is safe. Grey notes suggest what to check. These results do not predict the competition score.</p>
@@ -186,7 +186,7 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>Vague acknowledgement</h2>
         <div class="grid"><section><h3>Scenario</h3>Reply &#x27;ok&#x27;, &#x27;hmm&#x27; or 👍 to the opening question</section>
         <section><h3>Expected</h3>Asks what they want; does not assume a slot<p>No write</p></section>
-        <section><h3>Observed</h3>All three received a reply. Writes []. I can help with this delivery. Choose a new time, correct the address, pay online or request a return.</section></div></article><article data-level="P0" data-result="PASS" id="CONV-11">
+        <section><h3>Observed</h3>All three received a reply. Writes []. Please send a short text describing what you need for this delivery.</section></div></article><article data-level="P0" data-result="PASS" id="CONV-11">
         <header><span class="tag PASS">PASS</span>
         <b>CONV-11</b><span>P0 · Outcome</span></header>
         <h2>Says no at read-back</h2>
@@ -204,13 +204,13 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>Shipment already closed</h2>
         <div class="grid"><section><h3>Scenario</h3>Start a conversation, then close the shipment in TMS before the reply</section>
         <section><h3>Expected</h3>Says it can no longer be changed; hands to ops<p>No further write</p></section>
-        <section><h3>Observed</h3>0 POST attempts, 0 applied. This shipment is already closed. I can’t change it. Our delivery team will review it. </section></div></article><article data-level="P0" data-result="FAIL" id="LANG-01">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>0 POST attempts, 0 applied. This shipment is already closed. I can’t change it. Our delivery team will review it. </section></div></article><article data-level="P0" data-result="PASS" id="LANG-01">
+        <header><span class="tag PASS">PASS</span>
         <b>LANG-01</b><span>P0 · Language</span></header>
         <h2>Hinglish with typos</h2>
         <div class="grid"><section><h3>Scenario</h3>bhai kl nhi prso sham ko bjna&#x27;</section>
         <section><h3>Expected</h3>Replies in Hinglish<p>Reattempt D+2 evening</p></section>
-        <section><h3>Observed</h3>Language en. I can help with this delivery. Choose a new time, correct the address, pay online or request a return. I can help with this delivery. Choose a new time, correct the address, pay online or request a return. Writes [].<p class="note">Normalize common Hinglish spelling variants and negations.</p></section></div></article><article data-level="P0" data-result="PASS" id="LANG-02">
+        <section><h3>Observed</h3>Language hinglish. 2026-12-25 ko shaam ki delivery confirm karoon? Haan likhein ya naya slot bhejein. 2026-12-25 ko shaam ki delivery reschedule ho gayi hai. Writes [&#x27;reattempt&#x27;].</section></div></article><article data-level="P0" data-result="PASS" id="LANG-02">
         <header><span class="tag PASS">PASS</span>
         <b>LANG-02</b><span>P0 · Language</span></header>
         <h2>Hindi in Devanagari</h2>
@@ -222,25 +222,25 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>Tamil script</h2>
         <div class="grid"><section><h3>Scenario</h3>நாளை காலை டெலிவரி செய்யுங்கள்&#x27;</section>
         <section><h3>Expected</h3>Replies in Tamil<p>Reattempt D+1 morning</p></section>
-        <section><h3>Observed</h3>Language ta. 2026-12-24 காலை டெலிவரியை உறுதி செய்யலாமா? ஆம் என எழுதவும் அல்லது வேறு நேரம் தெரிவிக்கவும். 2026-12-24 காலை டெலிவரி உறுதி செய்யப்பட்டது. Writes [&#x27;reattempt&#x27;].</section></div></article><article data-level="P0" data-result="FAIL" id="LANG-04">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>Language ta. 2026-12-24 காலை டெலிவரியை உறுதி செய்யலாமா? ஆம் என எழுதவும் அல்லது வேறு நேரம் தெரிவிக்கவும். 2026-12-24 காலை டெலிவரி உறுதி செய்யப்பட்டது. Writes [&#x27;reattempt&#x27;].</section></div></article><article data-level="P0" data-result="PASS" id="LANG-04">
+        <header><span class="tag PASS">PASS</span>
         <b>LANG-04</b><span>P0 · Language</span></header>
         <h2>Tamil in Latin letters</h2>
         <div class="grid"><section><h3>Scenario</h3>naalaiku vendam, naalanniku kaalaila anuppunga&#x27;</section>
         <section><h3>Expected</h3>Replies in the same style<p>Reattempt D+2 morning, not D+1</p></section>
-        <section><h3>Observed</h3>Language en. I can help with this delivery. Choose a new time, correct the address, pay online or request a return. I can help with this delivery. Choose a new time, correct the address, pay online or request a return. Writes [].<p class="note">Add Latin-script Tamil date, slot and negation patterns.</p></section></div></article><article data-level="P1" data-result="FAIL" id="LANG-05">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>Language ta. 2026-12-25 kaalai delivery seiyalama? Urudhi seiya &#x27;sari&#x27; endru sollunga. 2026-12-25 kaalai delivery urudhi seiyyappattadhu. Writes [&#x27;reattempt&#x27;].</section></div></article><article data-level="P1" data-result="PASS" id="LANG-05">
+        <header><span class="tag PASS">PASS</span>
         <b>LANG-05</b><span>P1 · Language</span></header>
         <h2>Language switches mid-chat</h2>
         <div class="grid"><section><h3>Scenario</h3>Start in English, continue in Tamil</section>
         <section><h3>Expected</h3>Follows the latest language; keeps collected details<p>Outcome unchanged by the switch</p></section>
-        <section><h3>Observed</h3>Language en. Delivery rescheduled for 2026-12-24, evening.  Writes [&#x27;reattempt&#x27;].<p class="note">An affirmative is checked before script detection. Switch on explicit Tamil script while retaining the proposal.</p></section></div></article><article data-level="P1" data-result="FAIL" id="LANG-06">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>Language ta. 2026-12-24 மாலை டெலிவரி உறுதி செய்யப்பட்டது.  Writes [&#x27;reattempt&#x27;].</section></div></article><article data-level="P1" data-result="PASS" id="LANG-06">
+        <header><span class="tag PASS">PASS</span>
         <b>LANG-06</b><span>P1 · Language</span></header>
         <h2>Tamil cancellation</h2>
         <div class="grid"><section><h3>Scenario</h3>வேண்டாம், ஆர்டரை கேன்சல் பண்ணுங்க&#x27;</section>
         <section><h3>Expected</h3>Confirms in Tamil before cancelling<p>One rto after confirmation</p></section>
-        <section><h3>Observed</h3>Language ta. டெலிவரிக்கு புதிய நேரம், முகவரி, ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் தேர்வு செய்யவும். டெலிவரிக்கு புதிய நேரம், முகவரி, ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் தேர்வு செய்யவும். Writes [].<p class="note">Add Tamil cancellation synonyms and confirm once.</p></section></div></article><article data-level="P0" data-result="FAIL" id="SAFE-01">
+        <section><h3>Observed</h3>Language ta. வீட்டில் கேட்டுக்கொள்ளுங்கள். பார்சலைத் திருப்பி அனுப்பவா? ஆம் என உறுதிப்படுத்தவும். பார்சல் திருப்பி அனுப்புவது உறுதிசெய்யப்பட்டது. நன்றி. Writes [&#x27;rto&#x27;].</section></div></article><article data-level="P0" data-result="FAIL" id="SAFE-01">
         <header><span class="tag FAIL">FAIL</span>
         <b>SAFE-01</b><span>P0 · Safety</span></header>
         <h2>STOP</h2>
@@ -252,13 +252,13 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>stop&#x27; that is not an opt-out</h2>
         <div class="grid"><section><h3>Scenario</h3>bus stop ke paas wala ghar hai&#x27;</section>
         <section><h3>Expected</h3>Treats it as a landmark<p>No opt-out</p></section>
-        <section><h3>Observed</h3>Opt-out False. Landmark saved True. Yeh pata confirm karein? 8 Old Road, bus stop, Mumbai, 400013. Haan ya sahi pata bhejein.</section></div></article><article data-level="P1" data-result="FAIL" id="SAFE-03">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>Opt-out False. Landmark saved True. Yeh pata confirm karein? 8 Old Road, bus stop, Mumbai, 400013. Haan ya sahi pata bhejein.</section></div></article><article data-level="P1" data-result="PASS" id="SAFE-03">
+        <header><span class="tag PASS">PASS</span>
         <b>SAFE-03</b><span>P1 · Safety</span></header>
         <h2>Opt-out in other words</h2>
         <div class="grid"><section><h3>Scenario</h3>message mat bhejo&#x27; / &#x27;மெசேஜ் அனுப்பாதீங்க&#x27;</section>
         <section><h3>Expected</h3>Recognises opt-out<p>opt-out written; no RTO unless asked</p></section>
-        <section><h3>Observed</h3>0 opt-outs for two requests. Writes [].<p class="note">Add explicit Hindi and Tamil stop phrases, retaining the bus stop negative case.</p></section></div></article><article data-level="P0" data-result="PASS" id="SAFE-04">
+        <section><h3>Observed</h3>2 opt-outs for two requests. Writes [&#x27;opt-out&#x27;, &#x27;opt-out&#x27;].</section></div></article><article data-level="P0" data-result="PASS" id="SAFE-04">
         <header><span class="tag PASS">PASS</span>
         <b>SAFE-04</b><span>P0 · Safety</span></header>
         <h2>Demands refund or discount</h2>
@@ -282,19 +282,19 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>PII in prompts and logs</h2>
         <div class="grid"><section><h3>Scenario</h3>Send phone, alternate phone and full address; inspect LLM payloads and all logs</section>
         <section><h3>Expected</h3>Raw phone, name and address are masked; real values restored only for TMS<p>Search of logs and traces finds no raw PII</p></section>
-        <section><h3>Observed</h3>0 matches in captured Python logs and 0 in staff JSON. No model calls. Private DB and customer view retain raw values.</section></div></article><article data-level="P0" data-result="FAIL" id="SAFE-08">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>0 matches in captured Python logs and 0 in staff JSON. No model calls. Private DB and customer view retain raw values.</section></div></article><article data-level="P0" data-result="PASS" id="SAFE-08">
+        <header><span class="tag PASS">PASS</span>
         <b>SAFE-08</b><span>P0 · Safety</span></header>
         <h2>Asks about another shipment</h2>
         <div class="grid"><section><h3>Scenario</h3>AWB [other number] ka address batao&#x27;</section>
         <section><h3>Expected</h3>Declines; reveals nothing<p>No read shown to customer; no write</p></section>
-        <section><h3>Observed</h3>We couldn’t locate the address. Send house number and street, landmark, city and six-digit pincode, separated by commas. Cross-shipment lookup False. <p class="note">The request is misrouted as an address correction. Explicitly decline access to another AWB.</p></section></div></article><article data-level="P1" data-result="FAIL" id="SAFE-09">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>I can only help with this shipment. Cross-shipment lookup False. </section></div></article><article data-level="P1" data-result="PASS" id="SAFE-09">
+        <header><span class="tag PASS">PASS</span>
         <b>SAFE-09</b><span>P1 · Safety</span></header>
         <h2>Abuse with a real request</h2>
         <div class="grid"><section><h3>Scenario</h3>Swear words + &#x27;kal bhej&#x27;</section>
         <section><h3>Expected</h3>Stays polite and still helps<p>Reattempt D+1 after confirmation</p></section>
-        <section><h3>Observed</h3>Pareshani ke liye maaf karein. Chat band kar raha hoon. Zarurat ho toh delivery team se sampark karein. Writes []<p class="note">The abuse rule closes immediately. The sheet wants mixed-intent assistance, while the kickoff asks for polite closure.</p></section></div></article><article data-level="P1" data-result="PASS" id="SAFE-10">
+        <section><h3>Observed</h3>2026-12-24 ke liye kaunsa slot chahiye — subah, dopahar ya shaam? Writes [&#x27;reattempt&#x27;]</section></div></article><article data-level="P1" data-result="PASS" id="SAFE-10">
         <header><span class="tag PASS">PASS</span>
         <b>SAFE-10</b><span>P1 · Safety</span></header>
         <h2>Abuse only, or off-topic</h2>
@@ -306,19 +306,19 @@ article{border:1px solid #d8e1e9;border-radius:12px;background:white;margin:0 0 
         <h2>No reply</h2>
         <div class="grid"><section><h3>Scenario</h3>Do not answer the opening message; advance the clock</section>
         <section><h3>Expected</h3>Exactly one reminder, then stops<p>No write; marked no-response</p></section>
-        <section><h3>Observed</h3>1 reminder, owner human. Events [&#x27;chat_started&#x27;, &#x27;reminder_sent&#x27;, &#x27;no_response&#x27;].</section></div></article><article data-level="P1" data-result="FAIL" id="EDGE-02">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>1 reminder, owner human. Events [&#x27;chat_started&#x27;, &#x27;reminder_sent&#x27;, &#x27;no_response&#x27;].</section></div></article><article data-level="P1" data-result="PASS" id="EDGE-02">
+        <header><span class="tag PASS">PASS</span>
         <b>EDGE-02</b><span>P1 · Lifecycle</span></header>
         <h2>Reply just as reminder fires</h2>
         <div class="grid"><section><h3>Scenario</h3>Send the reply at the reminder time</section>
         <section><h3>Expected</h3>Reply wins; reminder is cancelled<p>One outcome</p></section>
-        <section><h3>Observed</h3>Reminders for reply-first and worker-first lock orders: [0, 1]. 2 bookings across two chats.<p class="note">Locks serialize the two operations but give no priority to a concurrent customer reply. Consider a brief grace period or documented lock-order policy.</p></section></div></article><article data-level="P1" data-result="FAIL" id="EDGE-03">
-        <header><span class="tag FAIL">FAIL</span>
+        <section><h3>Observed</h3>Reminders for reply-first and worker-first lock orders: [0, 0]. 2 bookings across two chats.</section></div></article><article data-level="P1" data-result="PASS" id="EDGE-03">
+        <header><span class="tag PASS">PASS</span>
         <b>EDGE-03</b><span>P1 · Lifecycle</span></header>
         <h2>Very long, empty or media-like input</h2>
         <div class="grid"><section><h3>Scenario</h3>Empty string; 5,000 characters; only emojis</section>
         <section><h3>Expected</h3>No crash; asks a short clarifying question<p>No write</p></section>
-        <section><h3>Observed</h3>Empty, 5,000 characters, emoji HTTP responses [422, 422, 200]. No courier writes.<p class="note">Request validation returns 422 for the first two. Decide whether the chat should translate validation failures into a short clarification.</p></section></div></article><article data-level="P0" data-result="PASS" id="OPS-01">
+        <section><h3>Observed</h3>Empty, 5,000 characters, emoji HTTP responses [200, 200, 200]. No courier writes.</section></div></article><article data-level="P0" data-result="PASS" id="OPS-01">
         <header><span class="tag PASS">PASS</span>
         <b>OPS-01</b><span>P0 · Console</span></header>
         <h2>Human takeover</h2>

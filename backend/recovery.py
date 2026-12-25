@@ -248,6 +248,8 @@ def dispatch(db, client, tenant, action_id, *, notify=False):
             ).fetchone()
             if notify and row and row[1] == "bot":
                 body = dialogue.completed(row[0], kind, a["payload"], shipment)
+                if kind == "reattempt":
+                    body = dialogue.schedule_text(db, a["conversation_id"], row[0], a["payload"], body, completed=True)
                 if kind == "address":
                     followup = conv.after_address(db, a, row[0])
                     if followup:

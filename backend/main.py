@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from . import access, address, dialogue, jobs, ops, privacy, slots
 from . import conversation as conv
-from . import delivery_ai
+from . import delivery_ai, delivery_tools
 from .recovery import append_customer, dispatch
 from .tms import DemoTMS, TransportClient
 
@@ -38,7 +38,8 @@ class Start(BaseModel):
 
 
 class Message(BaseModel):
-    text: str = Field(min_length=1, max_length=1000)
+    # Bounded input for a clarification. Only 1–1000 characters reach intent parsing.
+    text: str = Field(max_length=8192)
     external_id: str | None = Field(default=None, max_length=120)
     proposal_id: UUID | None = None
 
@@ -265,6 +266,8 @@ def create_app(
         event(db, c, "slot_proposed" if kind == "reattempt" else kind + "_proposed")
         if ask:
             prompt = dialogue.prompt(c["language"], kind, payload)
+            if kind == "reattempt":
+                prompt = dialogue.schedule_text(db, c["id"], c["language"], payload, prompt)
             if followup:
                 prompt += " " + conv.reply(c["language"], "separate")
             return say(db, c["id"], prompt)
@@ -316,7 +319,7 @@ def create_app(
             if action == "reschedule" and suggestion.day == "outside":
                 if c["proposal_id"]:
                     cancel_proposal(db, c)
-                return say(db, chat, slots.reply(lang, 3))
+                return say(db, chat, slots.limit_reply(lang, current))
             if action == "reschedule" and suggestion.day != "unknown":
                 day, window = delivery_ai.calendar_choice(suggestion, current)
                 kind = None
@@ -341,7 +344,7 @@ def create_app(
                         "reject": "correct", "complaint": "complaint"}[action]
                 day = window = None
         if (c["proposal_id"] and kind is None
-                and re.fullmatch(r"(no|nahi|नहीं|இல்லை)[.! ]*", text, re.I)):
+                and re.fullmatch(r"(no|nahi|nhi|nahin|vendam|venam|नहीं|இல்லை|வேண்டாம்)[.! ]*", text, re.I)):
             kind = "correct"
         if (conv.malformed_pin(text)
                 and (c["reason_code"] == "ADDRESS_ISSUE" or c["proposed_action"] == "address"
@@ -393,7 +396,7 @@ def create_app(
                 kind is None
                 and not choice
                 and not re.search(
-                    r"\b(no|nahi|change|wrong|cancel|instead|not|different)\b|नहीं|இல்லை|\d",
+                    r"\b(no|nahi|nhi|nahin|vendam|venam|change|wrong|cancel|instead|not|different)\b|नहीं|இல்லை|வேண்டாம்|\d",
                     text,
                     re.I,
                 )
@@ -491,10 +494,15 @@ def create_app(
 
     def turn(chat, msg, evaluation=False):
         text = msg.text.strip()
-        if not text or (msg.external_id is not None and not msg.external_id.strip()):
-            raise HTTPException(422, "Enter a message and valid ID.")
+        if msg.external_id is not None and not msg.external_id.strip():
+            raise HTTPException(422, "Enter a valid message ID.")
         stop = dialogue.stop(text)
-        with database() as db:
+        unclear = not stop and (
+            len(msg.text) > 1000 or "\x00" in text or not any(ch.isalnum() for ch in text)
+        )
+        if unclear and (not text or len(msg.text) > 1000 or "\x00" in text):
+            text = "[Empty or unsupported message]"
+        with database() as db, jobs.incoming_reply(db, chat):
             c = fetch(
                 db,
                 """SELECT c.*,t.tms_key_ciphertext,
@@ -511,10 +519,11 @@ def create_app(
             initial_version = c["version"]
             suggestion = None
             snapshot = None
-            code = address.pin(text)
+            private = not stop and not unclear and delivery_tools.other_shipment(text)
+            code = "" if private or unclear else address.pin(text)
             available = False
             if (
-                not stop
+                not stop and not unclear and not private
                 and c["handled_by"] == "bot"
                 and c["state"] not in ("closed", "opted_out", "processing")
                 and not slots.yes(text)
@@ -579,6 +588,11 @@ def create_app(
                 elif c["handled_by"] == "human" or c["state"] == "closed":
                     return []
                 else:
+                    if private or unclear:
+                        if private:
+                            msg_lang = slots.language(text, c["language"])
+                            return say(db, chat, delivery_tools.render("private", msg_lang, slots.today()))
+                        return say(db, chat, dialogue.line(c["language"], "short_text"))
                     if suggestion is not None:
                         # The insert trigger increments version once. Discard stale interpretation.
                         if c["version"] != initial_version + 1 or c["proposal_id"] != initial_proposal:
