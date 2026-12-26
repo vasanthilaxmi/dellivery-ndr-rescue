@@ -79,7 +79,7 @@ def matches(action, shipment):
     )
 
 
-def reject_write(db, action, status, notify):
+def reject_write(db, action, status, notify, *, policy_block=False):
     """Stop retrying a rejected request. Persist only a safe error code."""
     # jobs uses dispatch in its worker. Import the handoff helpers at call time.
     from .jobs import handoff, locked_chat
@@ -91,19 +91,21 @@ def reject_write(db, action, status, notify):
             """UPDATE actions SET status='failed', completed_at=clock_timestamp(),
                next_retry_at=NULL, last_error=%s
                WHERE id=%s AND status IN ('pending','uncertain') RETURNING id""",
-            (f"HTTP_{status}", action["id"]),
+            ("STATE_CHANGED" if policy_block else f"HTTP_{status}", action["id"]),
         ).fetchone()
         if not changed:
             return "skipped"
         db.execute(
             """INSERT INTO timeline_events
                (tenant_id,ndr_id,awb,conversation_id,event_type,actor,details)
-               VALUES (%s,%s,%s,%s,'tms_write_rejected','tms',%s)""",
+               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
             (
                 action["tenant_id"],
                 action["ndr_id"],
                 action["awb"],
                 chat,
+                "shipment_review" if policy_block else "tms_write_rejected",
+                "system" if policy_block else "tms",
                 Jsonb({"action_id": str(action["id"]), "http_status": status}),
             ),
         )
@@ -183,6 +185,10 @@ def dispatch(db, client, tenant, action_id, *, notify=False):
             return "uncertain"
         if conv.closed(shipment):
             return conv.stop_closed_write(db, a, notify)
+        if ((kind == "prepaid" and shipment.get("payment_mode") != "COD")
+                or (kind == "rto" and shipment.get("status") == "REATTEMPT_SCHEDULED")
+                or (kind in ("prepaid", "address") and shipment.get("status") not in ("NDR", "REATTEMPT_SCHEDULED"))):
+            return reject_write(db, a, None, notify, policy_block=True)
         if not db.execute(
             """SELECT 1 FROM conversations c JOIN ndr_events n USING(tenant_id,ndr_id,awb)
                WHERE c.id=%s AND c.state='processing' AND c.handled_by='bot'

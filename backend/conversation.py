@@ -7,7 +7,7 @@ from urllib.parse import quote
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import address, brand_policy, dialogue, slots
+from . import address, brand_policy, dialogue, followup, slots
 
 
 REPLIES = {
@@ -80,7 +80,18 @@ def combined(text, current):
 def classify(text):
     """Resolve a correction before interpreting the word 'cancel' as a return."""
     value = " ".join(text.casefold().replace("’", "'").split()).strip(" .!।")
+    local = followup.local_intent(text)
+    if local:
+        return local, text
     kind = dialogue.intent(text)
+    # Refusing a time is not a request to return the parcel. The model may
+    # extract a replacement. Without one we only withdraw the pending change.
+    if kind in (None, "rto") and re.search(
+        r"\b(?:don'?t|dnt|do not) want (?:the |a |an )?"
+        r"(?:morning|afternoon|evening|mng|mrng|evng|aftn|today|tomorrow|tmr|tmrw|this slot)\b",
+        value,
+    ) and not re.search(r"\b(?:return|cancel|wapas|send back)\b", value):
+        return "reject_time", text
     if kind == "close_politely":
         # Unrelated abuse still closes the chat. Never turn abuse into consent.
         request = re.sub(r"\b(?:idiots?|useless|stupid|pagal|bekaar)\b", " ", value).strip(" ,.!?")
@@ -124,6 +135,9 @@ def malformed_pin(text):
 
 
 def window_word(text):
+    phrase = followup.slot_fragment(text)
+    if phrase:
+        return phrase
     value = slots.scheduling_words(text).strip(" .,!?।")
     rest, clock = slots.clock_window(value)
     if rest in ("", "at", "around") and clock in slots.SLOTS:
@@ -134,10 +148,11 @@ def window_word(text):
     return None
 
 
-def ask_window(db, case, day, event, say):
+def ask_window(db, case, day, event, say, *, prefix=""):
     """Bind the date to this exact question. No relative date is re-parsed later."""
     chat = case["id"]
-    result = say(db, chat, reply(case["language"], "window", day=day.isoformat()))
+    prompt_text = reply(case["language"], "window", day=day.isoformat())
+    result = say(db, chat, (prefix + " " + prompt_text).strip())
     prompt = db.execute(
         "SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'", (chat,)
     ).fetchone()[0]
@@ -145,15 +160,46 @@ def ask_window(db, case, day, event, say):
     return result
 
 
+def ask_day(db, case, window, event, say, rejected=None):
+    chat = case["id"]
+    result = say(db, chat, slots.day_question(case["language"], window, slots.today(), rejected))
+    prompt = db.execute("SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'",
+                        (chat,)).fetchone()[0]
+    event(db, case, "slot_day_requested", {"slot": window, "prompt_id": prompt})
+    return result
+
+
+def previous_slot(db, chat):
+    row = db.execute(
+        """SELECT details->>'slot' FROM timeline_events
+           WHERE conversation_id=%s AND event_type IN ('slot_day_requested','ai_day_requested')
+           AND occurred_at > now()-interval '30 minutes'
+           AND details->>'prompt_id' = (
+               SELECT m.id::text FROM messages m WHERE m.conversation_id=%s AND m.reply_language IS NULL
+               ORDER BY m.id DESC OFFSET 1 LIMIT 1)
+           ORDER BY id DESC LIMIT 1""", (chat, chat),
+    ).fetchone()
+    return row[0] if row and row[0] in slots.SLOTS else None
+
+
+def last_success(db, chat, kind=None):
+    return db.execute(
+        """SELECT id,kind,payload,completed_at FROM actions WHERE conversation_id=%s
+           AND status='succeeded' AND kind<>'opt_out' AND (%s::text IS NULL OR kind=%s)
+           ORDER BY completed_at DESC,id DESC LIMIT 1""", (chat, kind, kind),
+    ).fetchone()
+
+
 def previous_day(db, chat):
     # The newest row is the inbound message just inserted by turn().
+    # Sort on the numeric column. The cast used for JSON comparison would sort 9 ahead of 10.
     row = db.execute(
         """SELECT details->>'day' FROM timeline_events
            WHERE conversation_id=%s AND event_type='slot_window_requested'
            AND occurred_at > now()-interval '30 minutes'
            AND details->>'prompt_id' = (
-               SELECT id::text FROM messages WHERE conversation_id=%s AND reply_language IS NULL
-               ORDER BY id DESC OFFSET 1 LIMIT 1)
+               SELECT m.id::text FROM messages m WHERE m.conversation_id=%s AND m.reply_language IS NULL
+               ORDER BY m.id DESC OFFSET 1 LIMIT 1)
            ORDER BY id DESC LIMIT 1""",
         (chat, chat),
     ).fetchone()

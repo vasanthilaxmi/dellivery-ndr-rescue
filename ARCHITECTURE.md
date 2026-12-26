@@ -23,11 +23,11 @@ flowchart TD
 
 1. In `backend/main.py`, `start` reads the NDR and shipment. A repeated intake uses the unique tenant and NDR pair. The browser demo uses a simulated courier. The test hooks and configured desk use separate namespaces to prevent cross-access.
 2. In `backend/slots.py`, the local parser interprets relative dates in India time, weekdays, ISO dates and month names. A request must identify one date and one slot, from today to three days ahead, excluding Sunday. Ambiguous or negative messages trigger clarification. Short confirmations retain the chat language.
-3. In `respond`, the assistant proposes a slot, corrected address, prepaid switch or return. It repeats the proposed change. For an address, `backend/address.py` checks the six-digit PIN against the courier's valid and serviceable flags. If the customer omits the city, the existing city is included in the confirmation. Complex free-form addresses may require staff review.
+3. In `respond`, the assistant proposes a slot, corrected address, prepaid switch or return. It repeats the proposed change. For an address, `backend/address.py` checks the six-digit PIN against the courier's valid and serviceable flags. When a new partial address lacks a landmark, ask for missing fields without silently assuming the original city. A correction missing only the city shows the existing city for confirmation. Complex free-form addresses may require staff review.
 4. In `turn`, one conditional update changes the current proposed action to pending. The browser sends the displayed proposal ID. Each browser turn has a separate message ID. The transaction commits before HTTP. STOP is checked before bot ownership, including during takeover.
 5. In `backend/recovery.py`, `dispatch` sends the stored action UUID as the idempotency key. Success requires the same AWB and matching courier fields. After a timeout it reads the shipment first. Retrying reuses the exact key and payload. The verified event, resolution and reply commit together.
 6. In `backend/jobs.py`, the scheduler reclaims unfinished actions using a short lease and PostgreSQL row locking. Increasing retry delays are capped. Repeatedly unverified writes transfer to staff with an uncertainty notice. Staff must check the courier record before making an external change. Opt-out retries continue. One reminder is eligible only before the first reply. Continued silence transfers the case without a second reminder.
-7. In `frontend/src.js`, the desk and customer chat poll FastAPI every four seconds. A customer invitation contains a time-limited credential in a URL fragment. The browser sends it as a header. The staff list and details use separate authenticated routes in `backend/ops.py`.
+7. In `frontend/src.js`, the desk and customer chat poll FastAPI every four seconds. A customer invitation contains a time-limited credential in a URL fragment. The server stores one encrypted ticket per conversation in customer_invitations and locks the chat before reissue. A signed-in staff session is denied access to customer conversation endpoints. The browser sends it as a header. The staff list and details use separate authenticated routes in `backend/ops.py`.
 
 ## Database responsibilities
 
@@ -43,7 +43,7 @@ flowchart TD
 | `timeline_events` | Store shipment events. The timeline view joins intake, chat turns and operational events. |
 | `brand_config` | Scope greeting tone, supported languages and allowed actions by tenant and brand. Opt-out always takes priority. |
 
-An active or successful return excludes a re-attempt and vice versa. A second “yes” cannot create another booking. A new address after a successful address update must change the details and reference the prior action. The chat requires fresh confirmation. Post-booking reversals go to staff.
+An active or successful return excludes a re-attempt and vice versa. A second “yes” cannot create another booking. A new address after a successful address update must change the details and reference the prior action. The chat requires fresh confirmation. Post-booking reversals go to staff. A compatible change such as switching COD to prepaid has its own confirmation. The last successful booking remains available independently of the latest action.
 
 ## Operational boundaries
 

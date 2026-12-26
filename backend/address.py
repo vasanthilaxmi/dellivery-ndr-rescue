@@ -19,8 +19,31 @@ def serviceable(client, code):
     )
 
 
+def plausible_place(s):
+    return not re.search(
+        r"[?@]|https?://|\b(?:you|youre|already|provided|told|saying|understand|"
+        r"getting|why|what|which|dont|won't|don't|won’t|nahi|nhi|bhejungi|bhejunga|kyun|kya)\b",
+        s, re.I,
+    )
+
+
+def missing(data, language):
+    index = ("en", "hinglish", "hi", "ta").index(language)
+    labels = {
+        "line1": ("house number and street", "ghar number aur gali", "घर नंबर और गली", "வீட்டு எண் மற்றும் தெரு"),
+        "landmark": ("landmark (e.g. near a school)", "landmark (jaise near school)", "पहचान (जैसे स्कूल के पास)", "அடையாளம் (பள்ளி அருகில்)"),
+        "city": ("city (City: your town)", "shehar (City: naam)", "शहर (City: नाम)", "நகரம் (City: பெயர்)"),
+        "pincode": ("six-digit pincode", "6 digit PIN", "छह अंकों का पिनकोड", "ஆறு இலக்க அஞ்சல் குறியீடு"),
+    }
+    missing_fields = [v[index] for key,v in labels.items() if not data.get(key, "").strip()]
+    prefix = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")[index]
+    return prefix + ", ".join(missing_fields) + "."
+
+
 def collect(text, previous):
     data = dict(previous)
+    if not plausible_place(text):
+        return data
     code = pin(text)
     if code:
         data["pincode"] = code
@@ -52,7 +75,7 @@ def collect(text, previous):
             )
         elif part.lower().startswith("city:"):
             data["city"] = part[5:].strip()
-        elif street and marked and len(parts) > 1:
+        elif marked and (street or data.get("line1")) and len(parts) > 1:
             data["city"] = part
         else:
             street.append(part)
@@ -72,8 +95,16 @@ def collect(text, previous):
         ):
             data["landmark"] = street.pop()
         data["line1"] = ", ".join(street)
+        if not data.get("landmark") and not any(x.lower().startswith("city:") for x in parts):
+            # A new, partial street cannot establish that the old city still applies.
+            data.pop("city", None)
     elif len(street) == 1 and not code and data.get("line1") and not data.get("landmark"):
-        data["landmark"] = street[0]
+        # A standalone conversational reply is never an implicit landmark.
+        if re.fullmatch(
+            r"(?:[\w.-]+ ){0,4}(school|temple|church|park|mall|mosque|bank|station|hospital|atm|mandir)",
+            street[0], re.I,
+        ):
+            data["landmark"] = street[0]
     return data
 
 

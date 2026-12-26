@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 
-from . import access, address, brand_policy, dialogue, jobs, ops, privacy, slots
+from . import access, address, brand_policy, dialogue, followup as context, jobs, ops, privacy, slots
 from . import conversation as conv
 from . import delivery_ai, delivery_tools
 from .recovery import append_customer, dispatch
@@ -293,14 +293,13 @@ def create_app(
             RETURNING replaces_action_id,kind""",
             (c["proposal_id"], c["id"]),
         ).fetchone()
-        if changed and changed[0] and changed[1] == "reattempt":
-            db.execute(
-                """UPDATE conversations c SET state='resolved',outcome='reattempt',
-                   resolved_at=a.completed_at FROM actions a
-                   WHERE c.id=%s AND a.id=%s AND a.conversation_id=c.id AND a.status='succeeded'""",
-                (c["id"], changed[0]),
-            )
-            c.update(state="resolved", outcome="reattempt")
+        if changed:
+            event(db, c, changed[1] + "_proposal_withdrawn")
+        previous = conv.last_success(db, c["id"])
+        if previous:
+            db.execute("UPDATE conversations SET state='resolved',outcome=%s,resolved_at=%s WHERE id=%s",
+                       (previous[1], previous[3], c["id"]))
+            c.update(state="resolved", outcome=previous[1])
         else:
             db.execute("UPDATE conversations SET state='open' WHERE id=%s", (c["id"],))
             c.update(state="open", outcome=None)
@@ -325,8 +324,81 @@ def create_app(
         """A new request can propose an action. Only the separate confirmation branch commits it."""
         chat, lang = c["id"], c["language"]
         kind, request = conv.classify(text)
+        if kind == "reject_time" and suggestion is None:
+            kind = "correct"
         current = slots.today()
         day, window = slots.parse_request(request, current)
+        if kind == "cash_short":
+            if c["proposal_id"]:
+                cancel_proposal(db, c)
+            if "prepaid" in policy.actions and "reattempt" in policy.actions:
+                return say(db, chat, context.line(lang, "cash"))
+            return say(db, chat, context.clarify(c, policy))
+        if kind == "withhold":
+            if c["proposal_id"]:
+                cancel_proposal(db, c)
+            return say(db, chat, context.line(lang, "withhold"))
+        if kind == "unsure":
+            if c["proposal_id"]:
+                cancel_proposal(db, c)
+            known = conv.previous_day(db, chat)
+            if known and slots.allowed(known, current):
+                return conv.ask_window(db, c, known, event, say, prefix=context.line(lang, "unsure"))
+            if (held := conv.previous_slot(db, chat)):
+                return conv.ask_day(db, c, held, event, say)
+            if c["reason_code"] == "CUSTOMER_REFUSED" and c["state"] != "resolved":
+                return say(db, chat, context.line(lang, "check"))
+            return say(db, chat, context.line(lang, "unsure"))
+        if kind == "requirements":
+            if c["proposal_id"] and c["proposed_action"] != "reattempt":
+                cancel_proposal(db, c)
+            known = conv.previous_day(db, chat)
+            if known and slots.allowed(known, current):
+                return conv.ask_window(db, c, known, event, say)
+            return say(db, chat, context.line(lang, "requirements"))
+        if kind == "decline":
+            if c["proposal_id"]:
+                declined = c["proposed_action"]
+                cancel_proposal(db, c)
+                if declined == "prepaid":
+                    return say(db, chat, context.clarify(c, policy))
+                return say(db, chat, conv.reply(lang, "correct"))
+            if c["state"] == "resolved":
+                return say(db, chat, dialogue.line(lang, "already"))
+            if c["reason_code"] == "CUSTOMER_REFUSED":
+                return say(db, chat, context.line(lang, "check"))
+            return say(db, chat, context.clarify(c, policy))
+        if kind is None and context.flexible(text):
+            # A suggested slot is never committed without a separate confirmation.
+            if c["proposal_id"]:
+                return say(db, chat, dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"]))
+            day = conv.previous_day(db, chat)
+            if day is None:
+                return say(db, chat, context.clarify(c, policy, context.line(lang, "day")))
+            if not slots.allowed(day, current):
+                return say(db, chat, slots.limit_reply(lang, current))
+            if day == current:
+                return conv.ask_window(db, c, day, event, say)
+            window = slots.SLOTS[0]
+        if kind is None and suggestion is None:
+            if day and not window:
+                window = conv.previous_slot(db, chat)
+            elif not day and not window:
+                window = conv.window_word(request)
+            if window and not day:
+                day = conv.previous_day(db, chat)
+                if not day and c["proposed_action"] == "reattempt":
+                    day = date.fromisoformat(c["pending_outcome"]["date"])
+                if not day and not conv.previous_slot(db, chat):
+                    existing = conv.last_success(db, chat, "reattempt")
+                    if existing:
+                        day = date.fromisoformat(existing[2]["date"])
+            if window and (not day or not slots.allowed(day, current)):
+                if "reattempt" not in policy.actions:
+                    return jobs.handoff(db, c)
+                if c["proposal_id"]:
+                    cancel_proposal(db, c)
+                return conv.ask_day(db, c, window, event, say, day)
         if suggestion is None:
             requested = kind or ("reattempt" if day or window else None)
         else:
@@ -339,8 +411,20 @@ def create_app(
                 if c["proposal_id"]:
                     cancel_proposal(db, c)
                 return say(db, chat, slots.limit_reply(lang, current))
-            if action == "reschedule" and suggestion.day != "unknown":
-                day, window = delivery_ai.calendar_choice(suggestion, current)
+            # A model may extract just the new slot. Use only the day tied
+            # to our last question, never an older unanswered proposal.
+            held_day = (conv.previous_day(db, chat)
+                        if action == "reschedule" and suggestion.day == "unknown"
+                        and suggestion.window != "unknown" else None)
+            if action == "reschedule" and (suggestion.day != "unknown" or held_day):
+                if held_day:
+                    day, window = held_day, suggestion.window
+                else:
+                    day, window = delivery_ai.calendar_choice(suggestion, current)
+                if day and window and not slots.allowed(day, current):
+                    if c["proposal_id"]:
+                        cancel_proposal(db, c)
+                    return conv.ask_day(db, c, window, event, say, day)
                 kind = None
             elif action in ("clarify", "reschedule", "address", "opt_out"):
                 if c["proposal_id"]:
@@ -348,9 +432,22 @@ def create_app(
                 if action == "address":
                     return say(db, chat, dialogue.line(lang, "address"))
                 if action == "opt_out":
-                    # Only explicit local STOP can suppress a contact and write to TMS.
-                    return say(db, chat, dialogue.line(lang, "reminder"))
-                reply = say(db, chat, delivery_ai.question(suggestion, lang))
+                    # A model guess must never stop messages or override the case context.
+                    return say(db, chat, context.clarify(c, policy))
+                saved_day = conv.previous_day(db, chat)
+                if saved_day and slots.allowed(saved_day, current):
+                    return conv.ask_window(db, c, saved_day, event, say)
+                if (saved_window := conv.previous_slot(db, chat)):
+                    return conv.ask_day(db, c, saved_window, event, say)
+                question = delivery_ai.question(suggestion, lang)
+                if action == "clarify":
+                    question = context.clarify(c, policy, question)
+                elif (c["reason_code"] in ("COD_NOT_READY", "CUSTOMER_REFUSED")
+                      and suggestion.window == "unknown" and not day):
+                    question = context.clarify(c, policy)
+                elif not question:
+                    question = context.line(lang, "day") if suggestion.window != "unknown" else slots.reply(lang, 6)
+                reply = say(db, chat, question)
                 if action == "reschedule" and suggestion.window != "unknown":
                     prompt_id = db.execute(
                         "SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'",
@@ -380,17 +477,15 @@ def create_app(
                 if kind == "received":
                     return conv.terminal_handoff(db, c, reason="received")
             return say(db, chat, conv.reply(lang, kind))
-        if kind is None and not day:
-            fragment = conv.window_word(request)
-            if fragment:
-                day, window = conv.previous_day(db, chat), fragment
+        if day and not window and kind is None:
+            window = conv.previous_slot(db, chat)
         choice = (day, window) if day and window else None
         followup = None
         if kind == "address" and choice:
             text, followup = conv.combined(text, current)
             if followup:
                 choice = day = window = None
-        if kind is None and (c["state"] != "resolved" or c["outcome"] == "reattempt"):
+        if kind is None and c["outcome"] != "rto":
             question = slots.date_question(text, day, window, current, lang)
             if question:
                 if c["proposal_id"]:
@@ -401,6 +496,8 @@ def create_app(
                     cancel_proposal(db, c)
                 return conv.ask_window(db, c, day, event, say)
         if c["proposal_id"]:
+            if kind in ("prepaid", "rto") and kind == c["proposed_action"]:
+                return say(db, chat, dialogue.prompt(lang, kind, c["pending_outcome"]))
             # Repeated slot requests must not invalidate the displayed proposal ID.
             if (
                 kind is None
@@ -436,20 +533,31 @@ def create_app(
                     (chat,),
                 )
             return say(db, chat, dialogue.line(lang, kind))
-        if c["state"] == "resolved" and c["outcome"] == "reattempt" and kind is None:
-            if re.fullmatch(r"(no|nahi|नहीं|இல்லை)[.! ]*", text, re.I):
-                return say(db, chat, slots.reply(lang, 5))
-            if choice:
-                if not slots.allowed(choice[0], slots.today()):
-                    return say(db, chat, slots.reply(lang, 3))
+        latest = conv.last_success(db, chat)
+        if latest:
+            if latest[1] == "rto":
+                return say(db, chat, dialogue.line(lang, "already"))
+            if kind == "rto" and conv.last_success(db, chat, "reattempt"):
+                # A return conflicts with an existing booking. Staff must verify reversal.
+                return jobs.handoff(db, c)
+            if kind == "prepaid" and conv.last_success(db, chat, "prepaid"):
+                return say(db, chat, dialogue.line(lang, "already"))
+            if kind in ("address", "prepaid", "rto") or choice:
+                if not snapshot or snapshot.get("status") not in ("NDR", "REATTEMPT_SCHEDULED"):
+                    return jobs.handoff(db, c)
+            if choice and conv.last_success(db, chat, "reattempt"):
                 return change_booking(db, c, choice)
-        if c["state"] == "resolved" and (kind != "address" or c["outcome"] != "address"):
-            return jobs.handoff(db, c)
+            if not choice and kind is None:
+                return say(db, chat, dialogue.line(lang, "redirect"))
         if c["proposed_action"] == "address" and re.fullmatch(r"no|nahi|नहीं|இல்லை", text, re.I):
             return say(db, chat, dialogue.line(lang, "address"))
         if kind == "rto":
             return propose(db, c, "rto", {"reason": "Customer confirmed return"})
         if kind == "prepaid" or (slots.yes(text) and c["reason_code"] == "COD_NOT_READY"):
+            if snapshot and snapshot.get("payment_mode") in ("PREPAID_PENDING", "PREPAID"):
+                return say(db, chat, dialogue.line(lang, "already"))
+            if snapshot and snapshot.get("payment_mode") != "COD":
+                return jobs.handoff(db, c)
             return propose(db, c, "prepaid", {"mode": "prepaid"})
         if choice:
             if not slots.allowed(choice[0], slots.today()):
@@ -473,12 +581,16 @@ def create_app(
                 "SELECT address_draft FROM conversations WHERE id=%s", (chat,)
             ).fetchone()[0]
             previous = json.loads(Fernet(secret).decrypt(bytes(draft))) if draft else {}
+            if not address.plausible_place(text):
+                return say(db, chat, address.missing(previous, lang) if not address.complete(previous)
+                           else dialogue.line(lang, "short_text"))
             marker = conv.landmark(text)
             if marker:
                 # Never use the old line/PIN to silently complete a new address.
-                saved = (snapshot or {}).get("address") or {}
+                saved = {} if previous.get("line1") else ((snapshot or {}).get("address") or {})
                 fields = {k: str(previous.get(k) or saved.get(k) or "").strip()
                           for k in ("line1", "city", "pincode")}
+                fields = {k: v for k, v in fields.items() if v}
                 fields["landmark"] = marker
             else:
                 fields = address.collect(text, previous)
@@ -496,8 +608,12 @@ def create_app(
             if code and not available:
                 event(db, c, "pincode_rejected")
                 return say(db, chat, dialogue.line(lang, "pin"))
-            if not address.complete(fields) or not available or fields["pincode"] != code:
-                return say(db, chat, dialogue.line(lang, "address"))
+            if not address.complete(fields):
+                return say(db, chat, address.missing(fields, lang))
+            if not available or fields["pincode"] != code:
+                return say(db, chat, dialogue.line(lang, "pin"))
+            if fields == previous and not marker and not address.pin(text):
+                return say(db, chat, dialogue.line(lang, "short_text"))
             old = db.execute(
                 "SELECT id,payload FROM actions WHERE conversation_id=%s AND kind='address' AND status='succeeded' ORDER BY completed_at DESC LIMIT 1",
                 (chat,),
@@ -509,7 +625,13 @@ def create_app(
             return propose(db, c, "address", fields, old[0] if old else None, followup=followup)
         if not re.fullmatch(r"(no|nahi|नहीं|இல்லை)[.! ]*", text, re.I):
             event(db, c, "redirect")
-        return say(db, chat, dialogue.line(lang, "redirect"))
+        if kind is None:
+            held_day = conv.previous_day(db, chat)
+            if held_day and slots.allowed(held_day, current):
+                return conv.ask_window(db, c, held_day, event, say)
+            if (held_slot := conv.previous_slot(db, chat)):
+                return conv.ask_day(db, c, held_slot, event, say)
+        return say(db, chat, context.clarify(c, policy))
 
     def set_reply_language(db, c, choice, message_id):
         chat = c["id"]
@@ -517,6 +639,7 @@ def create_app(
         # While both rows are uncommitted, mark the pair as language-only.
         # They are visible to the customer but are not shipment instructions.
         day = conv.previous_day(db, chat)
+        known_slot = conv.previous_slot(db, chat)
         db.execute("UPDATE messages SET reply_language=%s WHERE conversation_id=%s AND id=%s",
                    (choice, chat, message_id))
         db.execute("UPDATE conversations SET language=%s WHERE id=%s", (lang, chat))
@@ -527,8 +650,12 @@ def create_app(
             body = prompt if c["proposed_action"] == "address" else body + " " + prompt
         elif day and slots.allowed(day, slots.today()):
             body += " " + conv.reply(lang, "window", day=day.isoformat())
+        elif known_slot:
+            body += " " + slots.day_question(lang, known_slot, slots.today())
         elif c["state"] == "open":
-            body += " " + dialogue.line(lang, "redirect")
+            c["language"] = lang
+            policy = brand_policy.load(db, c["tenant_id"], c["brand"])
+            body += " " + context.clarify(c, policy)
         db.execute(
             "INSERT INTO messages(conversation_id,sender,body,reply_language) VALUES (%s,'ai',%s,%s)",
             (chat, body, choice),
@@ -586,7 +713,13 @@ def create_app(
                 # Look up only this chat's shipment and keep HTTP outside SQL locks.
                 intent, request = conv.classify(text)
                 # No external wait inside the contact lock. Never feed model output to yes().
-                if delivery_ai.enabled():
+                if intent == "status":
+                    fact = delivery_tools.read("get_shipment_status", c, None, lambda: client(key, tenant), "", slots.today())
+                    lang = preferred or slots.language(text, c["language"])
+                    body = (context.line(lang, "no_return") if fact == "NDR"
+                            else delivery_tools.render(fact, lang, slots.today()))
+                    suggestion = delivery_ai.Answer(language=lang, text=body)
+                elif delivery_ai.enabled() and not context.preserve_local(text, intent, request):
                     draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
                     suggestion = delivery_ai.interpret(
                         db, c, text, lambda: client(key, tenant),
@@ -597,7 +730,7 @@ def create_app(
                 elif ((suggestion and suggestion.intent in ("reschedule", "return", "prepaid"))
                         or intent in ("address", "rto", "prepaid", "complaint", "received")
                         or (intent is None and (slots.parse_request(request, slots.today())[0]
-                                                or conv.window_word(request)))):
+                                                or conv.window_word(request) or context.flexible(text)))):
                     with client(key, tenant) as api:
                         snapshot = conv.shipment(api, c["awb"])
                     if conv.closed(snapshot):
@@ -819,6 +952,15 @@ def create_app(
                 """SELECT payload->>'date' AS day,payload->>'slot' AS slot FROM actions WHERE conversation_id=%s AND kind='reattempt' AND status='succeeded' ORDER BY completed_at DESC LIMIT 1""",
                 (chat,),
             ).fetchone()
+            row["requested_day"] = cur.execute(
+                """SELECT details->>'day' AS requested_day FROM timeline_events
+                   WHERE conversation_id=%s AND event_type='slot_window_requested'
+                   AND occurred_at > now()-interval '30 minutes'
+                   AND details->>'prompt_id'=(SELECT max(id)::text FROM messages
+                       WHERE conversation_id=%s AND reply_language IS NULL)
+                   ORDER BY id DESC LIMIT 1""", (chat, chat),
+            ).fetchone()
+            row["requested_day"] = (row["requested_day"] or {}).get("requested_day")
             row["timeline"] = cur.execute(
                 """SELECT entry_type,description,actor,occurred_at FROM shipment_timeline WHERE tenant_id=%s AND awb=%s AND
                  (%s OR conversation_id=%s OR conversation_id IS NULL)
@@ -826,12 +968,16 @@ def create_app(
                 (tenant, row["awb"], staff_view, chat),
             ).fetchall()
             if staff_view:
+                # A customer can switch to an address correction in any failure category.
+                address_case = (row["reason_code"] == "ADDRESS_ISSUE"
+                                or any(e["entry_type"] == "event" and e["description"] == "address_proposed"
+                                       for e in row["timeline"]))
                 for item in row["timeline"]:
                     if item["entry_type"] == "message":
                         item["description"] = privacy.safe_message(
                             item["description"],
                             item["actor"],
-                            row["reason_code"] == "ADDRESS_ISSUE",
+                            address_case,
                         )
             return row
 

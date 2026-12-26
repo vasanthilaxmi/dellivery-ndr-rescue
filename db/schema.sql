@@ -76,6 +76,12 @@ CREATE TABLE conversations (
 CREATE INDEX shipment_chats ON conversations (tenant_id, awb, created_at);
 CREATE INDEX ops_queue ON conversations (tenant_id, state, created_at DESC);
 
+-- One encrypted invitation per chat, independent of application restarts.
+CREATE TABLE IF NOT EXISTS customer_invitations (
+    conversation_id uuid PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    encrypted_ticket bytea NOT NULL
+);
+
 -- FastAPI supplies WHERE id = :id AND tenant_id = :tenant AND version = :seen.
 -- If no row returns, reload the conversation before applying the customer's reply.
 CREATE FUNCTION bump_version() RETURNS trigger LANGUAGE plpgsql AS $$

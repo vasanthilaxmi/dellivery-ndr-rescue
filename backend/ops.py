@@ -59,10 +59,9 @@ def install(app, database, tenant_for_web, history, ticket):
 
     @app.post("/api/ops/{chat}/invite")
     def invite(chat: UUID):
-        case = history(chat, True)
-        if case["stopped"] or case["state"] in ("opted_out", "closed"):
-            raise HTTPException(409, "Messaging stopped.")
-        return {"ticket": ticket(chat)}
+        with database() as db, db.transaction():
+            lock(db, chat)
+            return {"ticket": ticket(db, chat)}
 
     def lock(db, chat):
         c = jobs.locked_chat(db, chat)
@@ -91,6 +90,8 @@ def install(app, database, tenant_for_web, history, ticket):
     @app.post("/api/ops/{chat}/reply")
     def reply(chat: UUID, data: Reply):
         text = data.text.strip()
+        if dialogue.stop(text):
+            raise HTTPException(422, "Only a customer can opt out from their private chat.")
         if (
             not text
             or dialogue.intent(text) in ("no_promise", "close_politely")

@@ -27,3 +27,6 @@ tmp/
 /checklist/Dellivery-test-results.html
 /.ruff_cache/
 
+/desk_chat_update.py
+/privacy_chat_update.py
+/repair_chat.py

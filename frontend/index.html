@@ -86,7 +86,7 @@
                 /><button :disabled="busy">Open shipment</button>
               </form>
               <template v-else-if="!chat">
-                <span class="eyebrow">New demo case</span>
+                <span class="eyebrow" title="These settings apply only to the next simulated shipment.">New demo case</span>
                 <label class="case-setting">Failure reason
                 <select aria-label="Failure reason" v-model="reason">
                   <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
@@ -221,9 +221,6 @@
           </section>
           <template v-if="chat">
             <div class="tools manage" v-if="staff">
-              <button v-if="!ops" class="outline" @click="view(chat.id)">
-                Review as staff
-              </button>
               <button
                 v-if="ops && !human && !stopped && chat.state !== 'closed'"
                 @click="takeover"
@@ -231,19 +228,20 @@
               >
                 Take over
               </button>
-              <button class="outline" v-if="!stopped && chat.state !== 'closed'" @click="makeInvite">
+              <button class="outline" v-if="!invite && !stopped && chat.state !== 'closed'"
+                      :disabled="busy" @click="makeInvite">
                 Create customer link
               </button>
               <input
                 v-if="invite && !stopped && chat.state !== 'closed'"
                 readonly
-                aria-label="Private customer link"
+                ref="linkField" aria-label="Private customer link"
                 :value="invite"
                 @focus="$event.target.select()"
               />
-              <a v-if="invite && !stopped && chat.state !== 'closed'" :href="invite" target="_blank" rel="noopener"
-                >Open private chat</a
-              >
+              <button class="outline" v-if="invite && !stopped && chat.state !== 'closed'"
+                      @click="copyInvite">{{ copied ? 'Copied' : 'Copy link' }}</button>
+              <small v-if="invite">Private customer link · Test in a private window</small>
             </div>
             <p v-if="drop" class="notice">
               Lost-response test · The simulator saves your booking and drops
@@ -269,7 +267,7 @@
                         : human
                           ? "Staff assistance"
                           : "Customer chat"
-                    }}</small>
+                    }}<template v-if="done && human && !stopped"> · {{ outcomeLabel }}</template></small>
                   </div>
                   <span class="pill">{{ status }}</span>
                 </div>
@@ -373,7 +371,7 @@
                     </template>
                     <template
                       v-else-if="
-                        ![
+                        chat.requested_day || ![
                           'ADDRESS_ISSUE',
                           'COD_NOT_READY',
                           'CUSTOMER_REFUSED',
@@ -399,13 +397,13 @@
                     >Take over to reply as staff.</small
                   >
                   <form
-                    v-if="!ops || human"
+                    v-if="guest || (ops && human && !stopped && chat.state !== 'closed')"
                     class="send"
                     @submit.prevent="send(text)"
                   >
                     <input
                       maxlength="1000"
-                      aria-label="Customer message"
+                      :aria-label="ops ? 'Staff reply' : 'Customer message'"
                       v-model="text"
                       :disabled="busy || !chat || stopped"
                       :placeholder="
@@ -413,7 +411,7 @@
                           ? 'Messaging stopped'
                           : ops
                             ? 'Reply as staff…'
-                            : 'Type as the customer…'
+                            : 'Type your message…'
                       "
                     />
                     <button
@@ -424,7 +422,8 @@
                     </button>
                   </form>
                   <button
-                    v-if="!ops && !stopped"
+                    v-if="guest && !stopped"
+                    title="Stop further messages for this contact, including reminders"
                     class="link stop"
                     :disabled="busy"
                     @click="send('STOP')"
@@ -465,7 +464,7 @@
                     </dd>
                   </dl>
                 </section>
-                <section class="card log">
+                <section class="card log" ref="log">
                   <div class="title">
                     <icon name="time"></icon>
                     <h2>Shipment timeline</h2>

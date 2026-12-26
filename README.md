@@ -15,7 +15,7 @@ python -m venv .venv
 
 Open [the desk](http://127.0.0.1:8000). Sign in with the value of `OPS_PASSWORD` in your private `.env` file, excluding quotes. A new database has no cases yet. Choose a reason and language and click **New case**. The Vue bundle is included.
 
-**Upgrading from the first Dellivery-Flow ZIP**. Stop the old server. Back up the database and keep the existing `.env` in the project root. Install the changes and run the last three commands above. Setup adds the address draft and reply language columns, leaves existing rows in place and generates a staff password if absent. Keep your original `APP_SECRET`. Simulated TMS shipments live in memory, so create a new simulator case after restarting.
+**Upgrading from the first Dellivery-Flow ZIP**. Stop the old server. Back up the database and keep the existing `.env` in the project root. Install the changes and run the last three commands above. Setup adds the invitation table, address draft and reply language columns, leaves existing rows in place and generates a staff password if absent. Keep your original `APP_SECRET`. Simulated TMS shipments live in memory, so create a new simulator case after restarting.
 
 Setup uses PostgreSQL on 127.0.0.1 port 5432 and asks for a database login with permission to create the local database `ndr_flow`. If you already have an empty database, supply `DATABASE_URL` in `.env` before setup. If setup fails, fix the error before running Uvicorn. A server can display HTML even when PostgreSQL is unavailable. Only databases that predate the decision index need `db/migrations/002_decisions.sql`.
 
@@ -23,9 +23,9 @@ Setup uses PostgreSQL on 127.0.0.1 port 5432 and asks for a database login with 
 
 The initial greeting follows the failed delivery record or the demo settings. Customers can pick English, Hindi, Hinglish, Tamil or Auto, or send a standalone preference such as “I want in English”. A preference changes subsequent bot replies without confirming a shipment action.
 
-Set `DELIVERY_AI=true` and `GROQ_API_KEY` privately to enable the direct Groq API. The local courier simulator and Groq are independent. Use `python -m backend.delivery_ai --live` to check a synthetic calendar question. This uses provider quota. For an offline check set `DELIVERY_AI=false`, use a disposable local test database and run `python verify_groq.py`.
+Set `DELIVERY_AI=true` and `GROQ_API_KEY` privately to enable the direct Groq API. The local courier simulator and Groq are independent. Use `python -m backend.delivery_ai --live` to check a synthetic calendar question. To check informal wording use `python -m backend.delivery_ai --live-chat`. Each live check uses one or two Groq requests and never accesses the courier. For an offline check set `DELIVERY_AI=false`, use a disposable local test database and run `python verify_groq.py`.
 
-The server filters eligible text with a public vocabulary and excludes detected private inputs. Groq can receive the remaining words, language, pending action type, relevant date or slot, the IST calendar and a verified fact for an optional follow-up. The application keeps courier keys and raw chat history local. Filtering is conservative but cannot guarantee that every name or unusual address is recognized. Use synthetic data only.
+Before calling Groq, the server replaces clearly delimited name introductions, Indian mobile numbers and emails with placeholders. It keeps suspected addresses, shipment identifiers and remaining digits local. Common chat shorthand can pass through, and unambiguous spelling variants can be normalized to delivery words. Unrecognized words are hidden. When too much is hidden, processing stays local. Address conversations use only fixed questions for supported lookups. Groq can receive the remaining words, language, initial failure reason, pending action type, relevant date or slot, the IST calendar and a verified fact for an optional follow-up. The application keeps courier keys and raw chat history local. Filtering is conservative but cannot guarantee that every name or unusual address is recognized. Use synthetic data only.
 
 Groq interprets free-form requests and can suggest a question or request a scoped lookup. Python validates actions, confirmation, delivery limits and courier results. Ambiguous, unavailable or rate-limited model calls fall back to local handling. The default process limits are five calls per rolling minute and 85 per rolling day, configurable through `GROQ_CALLS_PER_MINUTE` and `GROQ_CALLS_PER_DAY`. A restart resets the counters. They do not enforce account billing limits.
 
@@ -37,6 +37,18 @@ Optional `brand_config` rows are scoped by tenant and brand. The first configure
 
 The desk counts distinct shipments with a verified recovery and a later TMS delivery. Set `PILOT_COST_INR` to the actual cumulative operating cost for the same staff tenant and period, including any model, hosting and staff costs. The desk divides the supplied amount by verified rescues. Missing costs and zero rescues display Pending. There is no automated billing import. The delivered-event format still needs confirmation on a delivered sandbox shipment.
 
+## Staff and customer sessions
+
+Run `python -m backend.setup` once after updating. Migration 005 adds the invitation table without rewriting existing chat data. Keep the same `APP_SECRET` to read encrypted records. Create a fresh simulator shipment after a restart because courier data in local simulation lives in memory.
+
+New cases open in the masked staff view. To play the customer during a demo, select **Create customer link**, then **Copy link** and paste it into a private browser window with no staff session. The ticket grants access to that one chat. Treat the link as confidential. A staff session cannot use customer routes even with a ticket. The link alone authenticates the separate browser. This demo does not verify who holds the link. Links generated before this upgrade remain valid until their original expiry.
+
+Staff take over before sending replies. Staff text is stored with the staff sender and cannot approve a proposal or opt the customer out. Customer STOP blocks subsequent contact and reminders across the same contact in that tenant. The initial reminder is due after 30 minutes of silence, then handoff after another hour by default. The worker must be running. The first customer response cancels this initial timer.
+
+A customer can provide a slot or date first. The pending question retains the supplied detail for 30 minutes. Selecting another action replaces the question. A compatible change after booking needs a fresh confirmation and courier validation. Returning a parcel that already has a verified re-attempt requires staff review. A payment link request is not proof of payment.
+
+The desk masks address text, address confirmations, detected contact details and URLs. Most free-form replies in an address case are hidden. Short recognized requests can be summarized. An affirmative reply is not an action receipt. Check the timeline for courier verification.
+
 ## Try the main flows
 
 | Choose | Send or click | Expected result |
@@ -46,10 +58,10 @@ The desk counts distinct shipments with a verified recovery and a later TMS deli
 | Wrong address | “Flat 12, Lake Road, near Test Park, Mumbai, 40001” then “400013” then “theek hai” | The first PIN fails. The corrected address needs confirmation before saving. |
 | Cash unavailable | “Send me a UPI link” then “yes” | A test payment link. No money is collected. |
 | Refused | “Return it” then “yes” | The courier records a confirmed return. |
-| Any | “operator” or Review as staff → Take over | A handover notice, staff replies and no further bot responses. |
+| Any | “operator” or staff chooses Take over | A handover notice, staff replies and no further bot responses. |
 | Any, including takeover | STOP | Local contact suppression and a courier opt-out for each known matching shipment. |
 
-For a two-browser test, use **Create customer link**. Open that private link in an incognito window. On the desk, open the case and choose **Take over**. Type a reply in the staff view. The other browser refreshes about every four seconds. The link is a credential for one chat and expires after seven days. Staff sessions last eight hours. Do not publish links or passwords.
+For a two-browser test, use **Create customer link**. Open that private link in an incognito window. On the desk, open the case and choose **Take over**. Type a reply in the staff view. The other browser refreshes about every four seconds. The link is a credential for one chat and expires seven days after issue. Reopening a case reuses the same valid ticket from encrypted storage. Staff sessions last eight hours. Do not publish links or passwords.
 
 For a quick reminder demo set `REMINDER_SECONDS=15` and `HANDOFF_SECONDS=30` in .env and restart. Open a new case and leave it unanswered. The scheduler checks every ten seconds. Expect one reminder, followed by silent handover if there is still no reply.
 

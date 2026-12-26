@@ -13,6 +13,26 @@ const eventNames = {
   NDR_RECEIVED: ["box", "Failed delivery received"],
   chat_started: ["chat", "Chat started"],
   slot_proposed: ["time", "New slot proposed"],
+  address_proposed: ["chat", "Address correction awaiting confirmation"],
+  address_verified: ["tick", "Address update verified in TMS"],
+  prepaid_proposed: ["chat", "Online payment offered"],
+  prepaid_verified: ["tick", "Payment link requested in TMS"],
+  rto_proposed: ["chat", "Return awaiting confirmation"],
+  rto_verified: ["tick", "Return verified in TMS"],
+  address_proposal_withdrawn: ["route", "Address proposal withdrawn"],
+  reattempt_proposal_withdrawn: ["route", "Slot proposal withdrawn"],
+  prepaid_proposal_withdrawn: ["route", "Payment proposal withdrawn"],
+  rto_proposal_withdrawn: ["route", "Return proposal withdrawn"],
+  shipment_review: ["warn", "Shipment changed · staff check needed"],
+  tms_write_rejected: ["warn", "Update rejected by TMS"],
+  pincode_rejected: ["warn", "Pincode check failed"],
+  slot_day_requested: ["time", "Time window received · waiting for a date"],
+  ai_day_requested: ["time", "Time window received · waiting for a date"],
+  slot_window_requested: ["time", "Day received · waiting for a slot"],
+  staff_takeover: ["route", "Staff took over the chat"],
+  reminder_sent: ["chat", "Reminder sent"],
+  no_response: ["route", "No reply · sent to staff"],
+  delivery_confirmed: ["tick", "Delivered according to TMS"],
   customer_confirmed: ["tick", "Customer confirmed"],
   write_unverified: ["warn", "Write unverified · checking TMS"],
   reattempt_verified: ["tick", "Re-attempt verified in TMS"],
@@ -22,7 +42,7 @@ const eventNames = {
 const states = {
   open: "Awaiting reply",
   awaiting_confirmation: "Awaiting confirmation",
-  processing: "Verifying booking",
+  processing: "Checking with TMS",
   resolved: "Rescheduled",
   opted_out: "Opted out",
 };
@@ -86,6 +106,7 @@ const app = createApp({
       search: "",
       filter: "",
       invite: "",
+      copied: false,
       language: "en",
       reason: "CUSTOMER_NOT_REACHABLE",
       syncing: false,
@@ -142,17 +163,21 @@ const app = createApp({
     human() {
       return this.chat?.handled_by === "human";
     },
+    outcomeLabel() {
+      return {
+        address: "Address updated",
+        prepaid: "Payment link requested",
+        rto: "Return confirmed",
+        reattempt: "Rescheduled",
+      }[this.chat?.outcome];
+    },
     status() {
       return this.stopped
         ? "Opted out"
         : this.human
           ? "Human review"
           : this.done
-            ? {
-                address: "Address updated",
-                prepaid: "Payment link requested",
-                rto: "Return confirmed",
-              }[this.chat.outcome] || "Rescheduled"
+            ? this.outcomeLabel || "Resolved"
             : this.chat?.state === "closed"
               ? "Closed"
               : states[this.chat?.state] || "Ready";
@@ -162,7 +187,11 @@ const app = createApp({
     try {
       this.config = await api("config");
       this.day = this.config.days[0];
-      this.staff = this.config.staff && !this.guest;
+      if (this.guest && this.config.staff) {
+        this.error = "This browser is signed in as staff. Use a private window for the customer link.";
+        return;
+      }
+      this.staff = this.config.staff;
       if (this.guest) await this.reload(selected);
       else if (this.staff) await this.dashboard();
       this.timer = setInterval(() => this.refresh(), 4000);
@@ -241,11 +270,20 @@ const app = createApp({
       const changed =
         this.chat?.timeline.length !== next.timeline.length ||
         this.chat?.id !== id;
+      const log = this.$refs.log;
+      const followLog = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+      if (next.requested_day && this.config.days.includes(next.requested_day) &&
+          (this.chat?.id !== id || next.requested_day !== this.chat?.requested_day))
+        this.day = next.requested_day;
+      else if (this.chat?.id !== id) this.day = this.config.days[0];
+      if (next.stopped || next.state === "closed" || this.chat?.id !== id) this.invite = "";
       this.chat = { ...next, id };
       if (changed)
         this.$nextTick(() => {
           const f = this.$refs.feed;
           if (f) f.scrollTop = f.scrollHeight;
+          const timeline = this.$refs.log;
+          if (followLog && timeline) timeline.scrollTop = timeline.scrollHeight;
         });
     },
     async view(id) {
@@ -263,8 +301,22 @@ const app = createApp({
         await this.reload(this.chat.id);
       });
     },
+    async copyInvite() {
+      if (!this.invite) return;
+      try {
+        await navigator.clipboard.writeText(this.invite);
+        this.error = "";
+        this.copied = true;
+        setTimeout(() => { this.copied = false; }, 1800);
+      } catch {
+        this.$refs.linkField?.select();
+        this.error = "Copy the selected link using Ctrl+C.";
+      }
+    },
     async makeInvite() {
+      if (!this.staff || !this.ops || this.invite || this.busy) return;
       await this.run(async () => {
+        this.copied = false;
         const d = await api("ops/" + this.chat.id + "/invite", {});
         this.invite =
           location.origin + "/#chat=" + this.chat.id + "&ticket=" + d.ticket;
@@ -278,7 +330,8 @@ const app = createApp({
           reason: this.reason,
           language: this.language,
         });
-        this.ops = false;
+        this.ops = true;
+        this.invite = "";
         this.chat = null;
         this.pending = null;
         this.text = "";
@@ -306,9 +359,11 @@ const app = createApp({
       select.value = this.chat?.reply_language || "auto";
     },
     async send(value) {
-      if (!this.chat || !value.trim()) return;
+      if (!this.chat || !value.trim() || this.stopped) return;
+      if (this.staff && (!this.ops || !this.human || this.chat.state === "closed")) return;
+      if (!this.staff && !this.guest) return;
       await this.run(async () => {
-        if (this.ops)
+        if (this.staff)
           await api("ops/" + this.chat.id + "/reply", { text: value });
         else {
           if (this.pending?.text !== value)

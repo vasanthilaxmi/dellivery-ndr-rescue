@@ -95,7 +95,8 @@ _HINGLISH = {
     "kl": "kal", "prso": "parso", "prson": "parson", "sham": "shaam",
     "nhi": "nahi", "nahin": "nahi", "bhjna": "bhejna", "bjna": "bhejna",
 }
-_TERMS = {**_TAMIL_ROMAN, **_HINGLISH}
+_TERMS = {**_TAMIL_ROMAN, **_HINGLISH, "tmr": "tomorrow", "tmrw": "tomorrow",
+          "evng": "evening", "eve": "evening", "mrng": "morning", "mng": "morning", "aftn": "afternoon"}
 
 
 def roman_tamil(text):
@@ -103,7 +104,13 @@ def roman_tamil(text):
 
 
 def scheduling_words(text):
-    return re.sub(r"\b[a-z]+\b", lambda m: _TERMS.get(m[0], m[0]), text.casefold())
+    def word(m):
+        raw = m[0]
+        canonical = _TERMS.get(raw, raw)
+        # Correct repeated letters only for a known time word, never for consent.
+        short = re.sub(r"([a-z])\1+", r"\1", canonical)
+        return next((slot for slot in SLOTS if re.sub(r"([a-z])\1+", r"\1", slot) == short), canonical)
+    return re.sub(r"\b[a-z]+\b", word, text.casefold())
 
 
 _LANGUAGE_NAMES = {
@@ -153,12 +160,12 @@ def language(text, fallback):
     if any(w in _HINGLISH for w in re.findall(r"\b[a-z]+\b", text.lower())):
         return "hinglish"
     if re.search(
-        r"\b(kal|parso[n]?|aaj|haan?|subah|shaam|dopahar|karo|hai|chahiye|nahi|bhej|galat)\b",
+        r"\b(kal|parso[n]?|aaj|haan?|subah|shaam|dopahar|karo|hai|chahiye|nahi|bhej|galat|karlo|soch|raha|bhejungi)\b",
         text.lower(),
     ):
         return "hinglish"
-    if re.search(r"\b(tomorrow|today|morning|evening|afternoon|where is|when will|can you|can i|"
-                 r"could you|my parcel|my order|my shipment|i want|i need|please deliver)\b", text.lower()):
+    if re.search(r"\b(tmr|tmrw|evng|mrng|tomorrow|today|morning|evening|afternoon|where is|when will|can you|can i|"
+                 r"could you|my parcel|my order|my shipment|i want|i need|please deliver|i provided|i already sent|i dont know|switch to online)\b", text.lower()):
         return "en"
     return fallback if fallback in WORDS else "en"
 
@@ -197,6 +204,10 @@ def yes(text):
         "confirm",
         "yes, please",
         "haan",
+        "haa",
+        "haaa",
+        "haa karlo",
+        "haan karlo",
         "han",
         "haan sahi hai",
         "हाँ",
@@ -340,6 +351,7 @@ def parse_request(text, current):
         except ValueError:
             return None, None
     for delta, pattern in [
+        (-1, r"\byesterday\b"),
         (2, r"day after tomorrow|\bparson?\b|परसों|நாளை மறுநாள்"),
         (1, r"\btomorrow\b|\bkal\b|कल|நாளை"),
         (0, r"\btoday\b|\baaj\b|आज|இன்று"),
@@ -379,6 +391,8 @@ def parse_request(text, current):
 
 def date_question(text, day, window, current, lang):
     """Ask for clarification without proposing or writing a substitute date."""
+    if day and day < current:
+        return past_reply(lang, current)
     if day and day.weekday() == 6:
         return sunday_reply(lang, current)
 
@@ -394,6 +408,37 @@ def date_question(text, day, window, current, lang):
     if (vague or next_week) and not (day and window):
         return reply(lang, 6)
     return None
+
+
+def past_reply(lang, current):
+    dates = ", ".join(d.isoformat() for d in sorted(available_days(current)))
+    return {
+        "en": "That date has passed. Please choose a date from ",
+        "hinglish": "Woh din beet gaya. Inmein se din chunein — ",
+        "hi": "वह तारीख बीत गई है। इनमें से कोई दिन चुनें — ",
+        "ta": "அந்த நாள் முடிந்துவிட்டது. இந்த நாட்களில் ஒன்றைத் தேர்ந்தெடுக்கவும் — ",
+    }[lang] + dates + "."
+
+
+def day_question(lang, slot, current, rejected=None):
+    dates = ", ".join(d.isoformat() for d in sorted(available_days(current)))
+    if rejected and rejected < current:
+        reason = past_reply(lang, current)
+    elif rejected and rejected.weekday() == 6:
+        reason = {"en": "We don’t deliver on Sundays.", "hinglish": "Sunday ko delivery nahi hoti.",
+                  "hi": "रविवार को डिलीवरी नहीं होती।", "ta": "ஞாயிறு டெலிவரி இல்லை."}[lang] + " " + dates
+    elif rejected:
+        reason = {"en": "That date is outside the delivery window.", "hinglish": "Yeh din available nahi hai.",
+                  "hi": "यह तारीख उपलब्ध नहीं है।", "ta": "இந்த நாள் கிடைக்கவில்லை."}[lang] + " " + dates
+    else:
+        reason = dates
+    ask = {
+        "en": "Which date works for {slot} delivery?",
+        "hinglish": "{slot} ki delivery ke liye kaunsa din chahiye?",
+        "hi": "{slot} की डिलीवरी किस दिन चाहिए?",
+        "ta": "{slot} டெலிவரிக்கு எந்த நாள் வசதியாக இருக்கும்?",
+    }[lang].format(slot=WORDS[lang][SLOTS.index(slot)])
+    return reason + " " + ask
 
 
 def limit_reply(lang, current):

@@ -174,6 +174,10 @@ One event in the shipment’s operational history.
 
 Events can precede a chat. The schema reserves llm_usage fields for future per-call billing. The dashboard currently uses the supplied total pilot cost in INR. A delivery_confirmed event must come from actor tms. Record the verified delivery time from the shipment timeline.
 
+### Customer invitations
+
+Migration 005 adds `customer_invitations`. Each primary key `conversation_id` references one chat. The `encrypted_ticket` field holds an encrypted copy of the seven-day customer credential. Staff access requires a separate session. Invitation storage changes independently of the shipment version.
+
 ### 9. `brand_config`
 
 Optional brand preferences within a tenant.

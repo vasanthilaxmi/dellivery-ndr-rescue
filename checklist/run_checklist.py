@@ -252,10 +252,17 @@ class Trial:
         self.cid = self.initial["conversation_id"]
         self.url = route + "/" + self.cid + "/messages"
         self.ops = "/api/ops/" + self.cid
+        if web:
+            # Customer requests must not inherit the signed-in staff cookie.
+            self.invitation = self.http.post(self.ops + "/invite", json={}).raise_for_status().json()["ticket"]
         return self.initial["messages"][0]["text"]
 
     def send(self, msg, **kw):
-        r = self.http.post(self.url, json={"text": msg, **kw})
+        if self.web:
+            with TestClient(self.app, base_url="https://testserver") as guest:
+                r = guest.post(self.url, json={"text": msg, **kw}, headers={"X-Chat-Ticket": self.invitation})
+        else:
+            r = self.http.post(self.url, json={"text": msg, **kw})
         txt = " ".join(m["text"] for m in r.json().get("messages", []))
         self.trace.append((r.status_code, txt))
         return txt

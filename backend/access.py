@@ -50,17 +50,20 @@ def install(app, secret, password):
             and req.headers.get("content-type", "").split(";")[0].strip() != "application/json"
         ):
             return Response('{"detail":"Expected JSON."}', 415, media_type="application/json")
-        if path.startswith(("/api/chat", "/api/ops")) and not req.state.staff:
+        if path.startswith(("/api/chat", "/api/ops")):
             parts = path.strip("/").split("/")
-            invited = (
-                len(parts) >= 3
-                and parts[1] == "chat"
-                and valid(req.headers.get("x-chat-ticket"), "chat:" + parts[2], 7 * 86400)
-            )
-            if not invited:
-                return Response(
-                    '{"detail":"Please sign in."}', 401, media_type="application/json"
-                )
+            customer_path = len(parts) >= 3 and parts[1] == "chat"
+            if customer_path:
+                if req.state.staff:
+                    return Response(
+                        '{"detail":"Open the customer link in a separate private browser session."}',
+                        403, media_type="application/json",
+                    )
+                if not valid(req.headers.get("x-chat-ticket"), "chat:" + parts[2], 7 * 86400):
+                    return Response('{"detail":"Invalid or expired customer link."}', 401,
+                                    media_type="application/json")
+            elif not req.state.staff:
+                return Response('{"detail":"Please sign in."}', 401, media_type="application/json")
         response = await call_next(req)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -100,4 +103,21 @@ def install(app, secret, password):
         response.delete_cookie("ndr_session")
         return {"ok": True}
 
-    return lambda chat: token("chat:" + str(chat))
+    def invite(db, chat):
+        # The caller holds the conversation row lock. Concurrent opens reuse one ticket.
+        subject = "chat:" + str(chat)
+        box = Fernet(secret)
+        row = db.execute("SELECT encrypted_ticket FROM customer_invitations WHERE conversation_id=%s",
+                         (chat,)).fetchone()
+        if row:
+            stored = box.decrypt(bytes(row[0])).decode()
+            if valid(stored, subject, 7 * 86400):
+                return stored
+        issued = token(subject)
+        db.execute("""INSERT INTO customer_invitations (conversation_id, encrypted_ticket)
+                      VALUES (%s,%s) ON CONFLICT (conversation_id) DO UPDATE
+                      SET encrypted_ticket=excluded.encrypted_ticket""",
+                   (chat, box.encrypt(issued.encode())))
+        return issued
+
+    return invite

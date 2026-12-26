@@ -33,6 +33,8 @@ class Pilot(unittest.TestCase):
             self.dsn, self.secret, True, web_key="", password="staff-password-123"
         )
         self.client = TestClient(self.app)
+        self.customer = TestClient(self.app)
+        self.addCleanup(self.customer.close)
         self.addCleanup(self.client.close)
         self.assertEqual(self.client.get("/api/ops").status_code, 401)
         self.client.post(
@@ -53,17 +55,20 @@ class Pilot(unittest.TestCase):
         self.id = r["conversation_id"]
         self.url = "/api/chat/" + self.id
         self.ops = "/api/ops/" + self.id
+        self.customer.headers["X-Chat-Ticket"] = self.client.post(
+            self.ops + "/invite", json={}
+        ).raise_for_status().json()["ticket"]
         self.assertTrue(r["messages"])
 
     def send(self, text):
         return (
-            self.client.post(self.url + "/messages", json={"text": text})
+            self.customer.post(self.url + "/messages", json={"text": text})
             .raise_for_status()
             .json()["messages"]
         )
 
     def data(self):
-        return self.client.get(self.url).raise_for_status().json()
+        return self.customer.get(self.url).raise_for_status().json()
 
     def test_yes_dates_and_persistent_language(self):
         for text, answer, day in [
@@ -266,6 +271,9 @@ class Pilot(unittest.TestCase):
             )
             self.id = r["conversation_id"]
             self.url = "/api/chat/" + self.id
+            self.customer.headers["X-Chat-Ticket"] = self.client.post(
+                "/api/ops/" + self.id + "/invite", json={}
+            ).raise_for_status().json()["ticket"]
             self.send(text)
             self.assertEqual(self.data()["state"], "awaiting_confirmation")
             self.send("ok")
