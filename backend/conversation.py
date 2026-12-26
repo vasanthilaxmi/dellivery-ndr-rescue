@@ -165,13 +165,16 @@ def ask_day(db, case, window, event, say, rejected=None):
     result = say(db, chat, slots.day_question(case["language"], window, slots.today(), rejected))
     prompt = db.execute("SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'",
                         (chat,)).fetchone()[0]
-    event(db, case, "slot_day_requested", {"slot": window, "prompt_id": prompt})
+    details = {"prompt_id": prompt, "slot": window}
+    if window == slots.FLEXIBLE:
+        details.update(slot=None, flexible=True)
+    event(db, case, "slot_day_requested", details)
     return result
 
 
 def previous_slot(db, chat):
     row = db.execute(
-        """SELECT details->>'slot' FROM timeline_events
+        """SELECT details->>'slot', details->>'flexible' FROM timeline_events
            WHERE conversation_id=%s AND event_type IN ('slot_day_requested','ai_day_requested')
            AND occurred_at > now()-interval '30 minutes'
            AND details->>'prompt_id' = (
@@ -179,6 +182,8 @@ def previous_slot(db, chat):
                ORDER BY m.id DESC OFFSET 1 LIMIT 1)
            ORDER BY id DESC LIMIT 1""", (chat, chat),
     ).fetchone()
+    if row and row[1] == "true":
+        return slots.FLEXIBLE
     return row[0] if row and row[0] in slots.SLOTS else None
 
 

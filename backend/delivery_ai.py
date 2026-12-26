@@ -164,6 +164,8 @@ def _model_word(word):
     if word in (",", "?", "!"):
         return word
     word = _ALIASES.get(word, word)
+    if word not in _ALLOWED_INPUT:
+        word = slots.repair_window(word)
     if word in _ALLOWED_INPUT:
         return word
     if word.isascii() and word.isalpha():
@@ -398,6 +400,12 @@ def complete_read(tool_call, fact, lang, today, pending):
     return Answer(language=lang, text=text)
 
 
+def trace(route):
+    """Only fixed route names are logged. Exclude messages, IDs, payloads and secrets."""
+    if os.getenv("DELIVERY_AI_TRACE", "").lower() == "true":
+        logging.getLogger("uvicorn.error").info("Delivery routing | %s", route)
+
+
 def enabled():
     return os.getenv("DELIVERY_AI", "").strip().lower() == "true" and bool(os.getenv("GROQ_API_KEY","").strip())
 
@@ -440,6 +448,7 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
         clean_request = kind is None and dialogue.intent(text) == "close_politely"
         safe = outbound(request if clean_request else text)
     if not safe:
+        trace("local | privacy filter")
         return None
     state = db.execute(
         """SELECT reason_code,proposed_action,
@@ -477,7 +486,9 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
             safe = "Why did delivery fail?"
         else:
             return None
-    read_only = bool(code or policy or c["state"] == "resolved" or address_in_progress
+    # A verified booking can still be followed by a different customer request.
+    resolved_read = c["state"] == "resolved" and (question_like or c.get("outcome") not in ("reattempt", "prepaid"))
+    read_only = bool(code or policy or resolved_read or address_in_progress
                      or state[0] == "ADDRESS_ISSUE" or state[1] == "address")
     if read_only and not (question_like or code or policy):
         return None
@@ -497,14 +508,22 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
             return Answer(language=lang, text=tools.render("unknown", lang, today))
         return None
     if not reserve():
+        trace("local | budget or cooldown")
         return local_fallback()
     try:
+        trace("Groq | sending filtered request")
         result, call = select(data, today)
+        trace("Groq | received valid response")
     except Exception as exc:
+        trace("local | model unavailable")
         pause(exc)
         return local_fallback()
     if slots.today() != today:
         return Answer(language=lang, text=slots.reply(lang, 6))
+    if kind is None and day and len(request.split()) == 2:
+        parsed = slots.parse_slot(request, today)
+        if parsed and (call or result.intent != "reschedule" or calendar_choice(result, today) != parsed):
+            return None
     if call:
         if kind == "reject_time":
             return None

@@ -9,10 +9,15 @@ def normalized(text):
 
 
 def flexible(text):
+    # Strip only delivery verbs at the edges. The entire remainder must be
+    # a time preference, so a condition, negation or address stays intact.
+    value = re.sub(r"^(?:please|pls) | (?:please|pls)$", "", normalized(text))
+    value = re.sub(r"^(?:(?:deliver|send)(?: it)?|bhej(?: do| dena|o)) ", "", value)
+    value = re.sub(r" (?:bhej(?: do| dena|o)|भेज(?: दो| देना|ो)|அனுப்புங்கள்|deliver kar(?: do| dena))$", "", value)
     return bool(re.fullmatch(
         r"(?:any ?time|any (?:time )?(?:slot|window)|anything (?:is fine|works)|"
-        r"any of (?:them|those)|whenever|koi bhi(?: slot| time)?|kabhi bhi|कोई भी|எப்போது வேண்டுமானாலும்)"
-        r"(?: works| is fine| for me)?", normalized(text)
+        r"any of (?:them|those)|whenever|koi bhi(?: slot| time)?|kabhi bhi|कभी भी|कोई भी|எப்போது வேண்டுமானாலும்)"
+        r"(?: works| is fine)?(?: for me)?", value
     ))
 
 
@@ -89,6 +94,8 @@ def preserve_local(text, intent, request):
         return True
     if flexible(text) or slot_fragment(request):
         return True
+    if intent is None and any(slots.repair_window(w) != w for w in re.findall("[a-z]+", request.casefold())):
+        return False
     if intent in ("prepaid", "rto") and not re.search(
         r"\?|^(?:can|will|how|what|where|is|did|do you|when|why|could|should)\b", normalized(text)
     ):
@@ -97,6 +104,7 @@ def preserve_local(text, intent, request):
     s = re.sub(r"^(?:(?:please )?(?:send|deliver|postpone|reschedule|bring|move)(?: (?:it|delivery|the delivery))?(?: (?:on|to|for))? )", "", s)
     return bool(re.fullmatch(
         r"(?:yesterday|today|tomorrow|day after tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+        r"mon|tue|wed|thu|fri|sat|sun|"
         r"kal|aaj|parso|parson|कल|आज|परसों|நாளை|இன்று|"
         r"\d{4}-\d{2}-\d{2})(?: (?:morning|afternoon|evening|subah|dopahar|shaam|सुबह|दोपहर|शाम|காலை|மாலை|மதியம்))?"
         r"|morning|afternoon|evening|subah|dopahar|shaam|सुबह|दोपहर|शाम|காலை|மாலை|மதியம்", s

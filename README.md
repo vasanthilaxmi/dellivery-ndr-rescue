@@ -29,6 +29,10 @@ Before calling Groq, the server replaces clearly delimited name introductions, I
 
 Groq interprets free-form requests and can suggest a question or request a scoped lookup. Python validates actions, confirmation, delivery limits and courier results. Ambiguous, unavailable or rate-limited model calls fall back to local handling. The default process limits are five calls per rolling minute and 85 per rolling day, configurable through `GROQ_CALLS_PER_MINUTE` and `GROQ_CALLS_PER_DAY`. A restart resets the counters. They do not enforce account billing limits.
 
+To inspect routing locally, set `$env:DELIVERY_AI_TRACE = "true"` in PowerShell before starting Uvicorn. Log messages distinguish local handling, a filtered Groq request, a valid model response and fallback. They contain no message text, credentials or shipment IDs. The trace is off by default. A Groq response still passes through Python validation.
+
+The chat accepts day-first dates (`DD-MM-YYYY` or `DD/MM/YYYY`) and ISO dates. When choosing a date for a given slot, a day number or ordinal refers to the current four-day calendar. Changing the date of a proposed booking requires a new confirmation. A place name in a partial address requires clarification before it can be used as a city or locality.
+
 A stated time is a suggestion for a window in IST. The pilot assumes 06:00–11:59 for morning, 12:00–16:59 for afternoon and 17:00–21:59 for evening. The customer confirms the window. No exact time is promised. Explicit requests to stop contact suppress bot replies, staff replies and reminders.
 
 ## Brand policy and cost

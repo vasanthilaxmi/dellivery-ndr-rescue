@@ -61,6 +61,50 @@ def allowed(day, current):
     return current <= day <= current + timedelta(days=3) and day.weekday() != 6
 
 
+# Local pilot windows from clock_window(). These are proposals, not courier capacity.
+FLEXIBLE = "any"
+WINDOW_STARTS = {"morning": 6, "afternoon": 12, "evening": 17}
+
+
+def window_started(window):
+    return WINDOW_STARTS[window] <= datetime.now(IST).hour
+
+
+def flexible_window(day, current):
+    if not allowed(day, current):
+        return None
+    return next((slot for slot in SLOTS if day > current or not window_started(slot)), None)
+
+
+def confirm_flexible(lang, payload):
+    template = {
+        "en": "To book {day}, {slot}, please reply Yes.",
+        "hinglish": "{day} ko {slot} ki booking ke liye Haan likhein.",
+        "hi": "{day} को {slot} की बुकिंग के लिए हाँ लिखें।",
+        "ta": "{day} {slot} டெலிவரியை உறுதி செய்ய ஆம் என எழுதவும்.",
+    }[lang]
+    return template.format(day=payload["date"], slot=WORDS[lang][SLOTS.index(payload["slot"])])
+
+
+def flexible_question(lang, current, rejected=None):
+    options = [day for day in sorted(available_days(current)) if flexible_window(day, current)]
+    if rejected == current and allowed(current, current) and current not in options:
+        reason = ("All of today’s windows have started.", "Aaj ke sabhi slot shuru ho chuke hain.",
+                  "आज के सभी स्लॉट शुरू हो चुके हैं।", "இன்றைய நேரங்கள் அனைத்தும் தொடங்கிவிட்டன.")
+    elif rejected and rejected.weekday() == 6:
+        reason = ("We don’t deliver on Sundays.", "Sunday ko delivery nahi hoti.",
+                  "रविवार को डिलीवरी नहीं होती।", "ஞாயிறு டெலிவரி இல்லை.")
+    elif rejected:
+        reason = ("That date is unavailable.", "Yeh din available nahi hai.",
+                  "यह तारीख उपलब्ध नहीं है।", "இந்த நாள் கிடைக்கவில்லை.")
+    else:
+        reason = ("",) * 4
+    index = ("en", "hinglish", "hi", "ta").index(lang)
+    question = ("I’ll suggest a time. Which day works for you?", "Koi bhi slot chalega. Kaunsa din chahiye?",
+                "कोई भी समय ठीक है। कौन सी तारीख चुनेंगे?", "எந்த நேரமும் சரி. எந்த நாள் வசதி?")[index]
+    return " ".join(x for x in (reason[index], question, ", ".join(d.isoformat() for d in options)) if x)
+
+
 def available_days(current):
     """Use the same dates for chat and quick buttons. Default to the next delivery day."""
     candidates = (current + timedelta(days=i) for i in (1, 2, 3, 0))
@@ -103,10 +147,30 @@ def roman_tamil(text):
     return any(w in _TAMIL_ROMAN for w in re.findall(r"\b[a-z]+\b", text.lower()))
 
 
+def repair_window(word):
+    """Correct one typo only within the three full slot names. Never infer consent."""
+    if word in SLOTS or not word.isascii() or not word.isalpha():
+        return word
+    candidates = []
+    for slot in SLOTS:
+        if abs(len(slot) - len(word)) > 1:
+            continue
+        if len(slot) == len(word):
+            errors = [i for i, ch in enumerate(slot) if word[i] != ch]
+            if len(errors) == 1 or (len(errors) == 2 and errors[1] == errors[0]+1
+                    and word[errors[0]:errors[1]+1] == slot[errors[0]:errors[1]+1][::-1]):
+                candidates.append(slot)
+        else:
+            long, short = sorted((word, slot), key=len, reverse=True)
+            if any(long[:i] + long[i+1:] == short for i in range(len(long))):
+                candidates.append(slot)
+    return candidates[0] if len(candidates) == 1 else word
+
+
 def scheduling_words(text):
     def word(m):
         raw = m[0]
-        canonical = _TERMS.get(raw, raw)
+        canonical = _TERMS.get(raw) or repair_window(raw)
         # Correct repeated letters only for a known time word, never for consent.
         short = re.sub(r"([a-z])\1+", r"\1", canonical)
         return next((slot for slot in SLOTS if re.sub(r"([a-z])\1+", r"\1", slot) == short), canonical)
@@ -278,9 +342,40 @@ def replacement_day(text):
     return text
 
 
+_DMY = re.compile(r"(?<![\d/-])(\d{1,2})([-/])(\d{1,2})\2(\d{4})(?![\d/-])")
+_DAY_NUMBER = re.compile(r"(?:on )?([0-9]{1,2})(st|nd|rd|th)?(?: please)?", re.I)
+
+
+def short_day(text, current):
+    """Only call for a requested date. Match the four-day IST calendar across months."""
+    match = _DAY_NUMBER.fullmatch(text.strip(" .!").casefold())
+    if not match:
+        return None
+    n = int(match[1])
+    suffix = "th" if 11 <= n <= 13 else {1:"st", 2:"nd", 3:"rd"}.get(n % 10, "th")
+    if match[2] and match[2] != suffix:
+        return None
+    for offset in range(4):
+        candidate = current + timedelta(days=offset)
+        if candidate.day == n:
+            return candidate
+    return None
+
+
+def numeric_date_only(text):
+    return bool(_DMY.fullmatch(text.strip(" .!")) or
+                re.fullmatch(r"\d{4}-\d{2}-\d{2}", text.strip(" .!")))
+
+
 def parse_request(text, current):
     """Keep a recognized day even when the slot is missing or ambiguous."""
     text = replacement_day(scheduling_words(text))
+    # Convert calendar dates only. IDs, house numbers and unqualified numbers
+    # cannot enter the date parser through this path.
+    try:
+        text = _DMY.sub(lambda m: date(int(m[4]), int(m[3]), int(m[1])).isoformat(), text)
+    except ValueError:
+        return None, None
     # A rejected day is not a candidate. Require an explicit replacement day.
     relative = r"(?:day after tomorrow|today|tomorrow|aaj|kal|parson?)"
     text = re.sub(
@@ -421,6 +516,8 @@ def past_reply(lang, current):
 
 
 def day_question(lang, slot, current, rejected=None):
+    if slot == FLEXIBLE:
+        return flexible_question(lang, current, rejected)
     dates = ", ".join(d.isoformat() for d in sorted(available_days(current)))
     if rejected and rejected < current:
         reason = past_reply(lang, current)

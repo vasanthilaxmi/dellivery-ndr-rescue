@@ -27,6 +27,22 @@ def plausible_place(s):
     )
 
 
+_PREFIX = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")
+_PLACE = (
+    "Is that the city or the locality? Reply “city” or “locality”.",
+    "Yeh city hai ya locality? “City” ya “locality” likhein.",
+    "यह शहर है या इलाका? “शहर” या “इलाका” लिखें।",
+    "இது நகரமா அல்லது பகுதியா? “நகரம்” அல்லது “பகுதி” என எழுதவும்.",
+)
+
+
+def collecting(body):
+    """Only call with a server-authored prompt, never a customer message."""
+    from .dialogue import LINES
+    return bool(body and (body.startswith(_PREFIX + _PLACE) or body in LINES["address"]
+                          or body in LINES["pin"]))
+
+
 def missing(data, language):
     index = ("en", "hinglish", "hi", "ta").index(language)
     labels = {
@@ -36,8 +52,50 @@ def missing(data, language):
         "pincode": ("six-digit pincode", "6 digit PIN", "छह अंकों का पिनकोड", "ஆறு இலக்க அஞ்சல் குறியீடு"),
     }
     missing_fields = [v[index] for key,v in labels.items() if not data.get(key, "").strip()]
-    prefix = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")[index]
-    return prefix + ", ".join(missing_fields) + "."
+    if data.get("_locality") and not data.get("line1"):
+        missing_fields[0] = ("house number", "ghar number", "घर नंबर", "வீட்டு எண்")[index]
+    ask = _PLACE[index] if data.get("_place") else ""
+    if "line1" in data and re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I):
+        missing_fields.insert(0, ("street or locality", "gali ya locality", "गली या इलाका", "தெரு அல்லது பகுதி")[index])
+    remaining = _PREFIX[index] + ", ".join(missing_fields) + "." if missing_fields else ""
+    return " ".join(part for part in (ask, remaining) if part)
+
+
+def collect_reply(text, previous):
+    """A bare place is a candidate, never silently a city, landmark or street."""
+    value = text.strip()
+    label = value.casefold().strip(". !")
+    data = dict(previous)
+    if data.get("_place") and label in ("city", "town", "शहर", "நகரம்"):
+        data["city"] = data.pop("_place")
+        data["_explicit_city"] = True
+    elif data.get("_place") and label in ("locality", "area", "street", "इलाका", "பகுதி"):
+        data["_locality"] = data.pop("_place")
+    elif match := re.fullmatch(r"(?:locality|area|street|इलाका|பகுதி)\s*:\s*([^,;]+)", value, re.I):
+        data["_locality"] = match[1].strip()
+        data.pop("_place", None)
+    else:
+        data = collect(value, previous)
+        if previous.get("_explicit_city") and not data.get("city"):
+            data["city"] = previous["city"]
+        if label.startswith("city:") and data.get("city"):
+            data["_explicit_city"] = True
+        if data.get("city") != previous.get("city") or (
+                data.get("line1") != previous.get("line1") and
+                re.search(r"[^\W\d_]{2}", data.get("line1", ""))):
+            data.pop("_place", None)
+        needs_place = not data.get("line1") or re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I)
+        if (needs_place and not data.get("_locality") and data == previous
+                and label not in {"thanks", "hello", "okay", "fine", "please", "nothing",
+                                  "done", "yes", "help", "address", "city", "locality"}
+                and re.fullmatch(r"[^\W\d_][\w\u0900-\u097f\u0b80-\u0bff -]{3,48}", value)
+                and not re.search(r"\d", value) and len(value.split()) <= 3):
+            data["_place"] = value
+    if data.get("line1") and data.get("_locality"):
+        place = data.pop("_locality")
+        if re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I):
+            data["line1"] += ", " + place
+    return data
 
 
 def collect(text, previous):
@@ -109,6 +167,7 @@ def collect(text, previous):
 
 
 def complete(d):
-    return all(d.get(k, "").strip() for k in ("city", "landmark", "line1", "pincode")) and any(
-        c.isdigit() for c in d["line1"]
-    )
+    return (not d.get("_place")
+            and all(d.get(k, "").strip() for k in ("city", "landmark", "line1", "pincode"))
+            and any(c.isdigit() for c in d["line1"])
+            and not re.fullmatch(r"[\d/ -]+[a-z]?", d["line1"], re.I))
