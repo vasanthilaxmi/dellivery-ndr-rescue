@@ -1,0 +1,602 @@
+diff --git a/README.md b/README.md
+index d2f60a9..eba1227 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,10 @@ Before calling Groq, the server replaces clearly delimited name introductions, I
+ 
+ Groq interprets free-form requests and can suggest a question or request a scoped lookup. Python validates actions, confirmation, delivery limits and courier results. Ambiguous, unavailable or rate-limited model calls fall back to local handling. The default process limits are five calls per rolling minute and 85 per rolling day, configurable through `GROQ_CALLS_PER_MINUTE` and `GROQ_CALLS_PER_DAY`. A restart resets the counters. They do not enforce account billing limits.
+ 
++To inspect routing locally, set `$env:DELIVERY_AI_TRACE = "true"` in PowerShell before starting Uvicorn. Log messages distinguish local handling, a filtered Groq request, a valid model response and fallback. They contain no message text, credentials or shipment IDs. The trace is off by default. A Groq response still passes through Python validation.
++
++The chat accepts day-first dates (`DD-MM-YYYY` or `DD/MM/YYYY`) and ISO dates. When choosing a date for a given slot, a day number or ordinal refers to the current four-day calendar. Changing the date of a proposed booking requires a new confirmation. A place name in a partial address requires clarification before it can be used as a city or locality.
++
+ A stated time is a suggestion for a window in IST. The pilot assumes 06:00–11:59 for morning, 12:00–16:59 for afternoon and 17:00–21:59 for evening. The customer confirms the window. No exact time is promised. Explicit requests to stop contact suppress bot replies, staff replies and reminders.
+ 
+ ## Brand policy and cost
+diff --git a/backend/address.py b/backend/address.py
+index d5d4ddf..f62814c 100644
+--- a/backend/address.py
++++ b/backend/address.py
+@@ -27,6 +27,22 @@ def plausible_place(s):
+     )
+ 
+ 
++_PREFIX = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")
++_PLACE = (
++    "Is that the city or the locality? Reply “city” or “locality”.",
++    "Yeh city hai ya locality? “City” ya “locality” likhein.",
++    "यह शहर है या इलाका? “शहर” या “इलाका” लिखें।",
++    "இது நகரமா அல்லது பகுதியா? “நகரம்” அல்லது “பகுதி” என எழுதவும்.",
++)
++
++
++def collecting(body):
++    """Only call with a server-authored prompt, never a customer message."""
++    from .dialogue import LINES
++    return bool(body and (body.startswith(_PREFIX + _PLACE) or body in LINES["address"]
++                          or body in LINES["pin"]))
++
++
+ def missing(data, language):
+     index = ("en", "hinglish", "hi", "ta").index(language)
+     labels = {
+@@ -36,8 +52,50 @@ def missing(data, language):
+         "pincode": ("six-digit pincode", "6 digit PIN", "छह अंकों का पिनकोड", "ஆறு இலக்க அஞ்சல் குறியீடு"),
+     }
+     missing_fields = [v[index] for key,v in labels.items() if not data.get(key, "").strip()]
+-    prefix = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")[index]
+-    return prefix + ", ".join(missing_fields) + "."
++    if data.get("_locality") and not data.get("line1"):
++        missing_fields[0] = ("house number", "ghar number", "घर नंबर", "வீட்டு எண்")[index]
++    ask = _PLACE[index] if data.get("_place") else ""
++    if "line1" in data and re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I):
++        missing_fields.insert(0, ("street or locality", "gali ya locality", "गली या इलाका", "தெரு அல்லது பகுதி")[index])
++    remaining = _PREFIX[index] + ", ".join(missing_fields) + "." if missing_fields else ""
++    return " ".join(part for part in (ask, remaining) if part)
++
++
++def collect_reply(text, previous):
++    """A bare place is a candidate, never silently a city, landmark or street."""
++    value = text.strip()
++    label = value.casefold().strip(". !")
++    data = dict(previous)
++    if data.get("_place") and label in ("city", "town", "शहर", "நகரம்"):
++        data["city"] = data.pop("_place")
++        data["_explicit_city"] = True
++    elif data.get("_place") and label in ("locality", "area", "street", "इलाका", "பகுதி"):
++        data["_locality"] = data.pop("_place")
++    elif match := re.fullmatch(r"(?:locality|area|street|इलाका|பகுதி)\s*:\s*([^,;]+)", value, re.I):
++        data["_locality"] = match[1].strip()
++        data.pop("_place", None)
++    else:
++        data = collect(value, previous)
++        if previous.get("_explicit_city") and not data.get("city"):
++            data["city"] = previous["city"]
++        if label.startswith("city:") and data.get("city"):
++            data["_explicit_city"] = True
++        if data.get("city") != previous.get("city") or (
++                data.get("line1") != previous.get("line1") and
++                re.search(r"[^\W\d_]{2}", data.get("line1", ""))):
++            data.pop("_place", None)
++        needs_place = not data.get("line1") or re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I)
++        if (needs_place and not data.get("_locality") and data == previous
++                and label not in {"thanks", "hello", "okay", "fine", "please", "nothing",
++                                  "done", "yes", "help", "address", "city", "locality"}
++                and re.fullmatch(r"[^\W\d_][\w\u0900-\u097f\u0b80-\u0bff -]{3,48}", value)
++                and not re.search(r"\d", value) and len(value.split()) <= 3):
++            data["_place"] = value
++    if data.get("line1") and data.get("_locality"):
++        place = data.pop("_locality")
++        if re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I):
++            data["line1"] += ", " + place
++    return data
+ 
+ 
+ def collect(text, previous):
+@@ -109,6 +167,7 @@ def collect(text, previous):
+ 
+ 
+ def complete(d):
+-    return all(d.get(k, "").strip() for k in ("city", "landmark", "line1", "pincode")) and any(
+-        c.isdigit() for c in d["line1"]
+-    )
++    return (not d.get("_place")
++            and all(d.get(k, "").strip() for k in ("city", "landmark", "line1", "pincode"))
++            and any(c.isdigit() for c in d["line1"])
++            and not re.fullmatch(r"[\d/ -]+[a-z]?", d["line1"], re.I))
+diff --git a/backend/delivery_ai.py b/backend/delivery_ai.py
+index 9d4b711..0df11d7 100644
+--- a/backend/delivery_ai.py
++++ b/backend/delivery_ai.py
+@@ -164,6 +164,8 @@ def _model_word(word):
+     if word in (",", "?", "!"):
+         return word
+     word = _ALIASES.get(word, word)
++    if word not in _ALLOWED_INPUT:
++        word = slots.repair_window(word)
+     if word in _ALLOWED_INPUT:
+         return word
+     if word.isascii() and word.isalpha():
+@@ -398,6 +400,12 @@ def complete_read(tool_call, fact, lang, today, pending):
+     return Answer(language=lang, text=text)
+ 
+ 
++def trace(route):
++    """Only fixed route names are logged. Exclude messages, IDs, payloads and secrets."""
++    if os.getenv("DELIVERY_AI_TRACE", "").lower() == "true":
++        logging.getLogger("uvicorn.error").info("Delivery routing | %s", route)
++
++
+ def enabled():
+     return os.getenv("DELIVERY_AI", "").strip().lower() == "true" and bool(os.getenv("GROQ_API_KEY","").strip())
+ 
+@@ -440,6 +448,7 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
+         clean_request = kind is None and dialogue.intent(text) == "close_politely"
+         safe = outbound(request if clean_request else text)
+     if not safe:
++        trace("local | privacy filter")
+         return None
+     state = db.execute(
+         """SELECT reason_code,proposed_action,
+@@ -477,7 +486,9 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
+             safe = "Why did delivery fail?"
+         else:
+             return None
+-    read_only = bool(code or policy or c["state"] == "resolved" or address_in_progress
++    # A verified booking can still be followed by a different customer request.
++    resolved_read = c["state"] == "resolved" and (question_like or c.get("outcome") not in ("reattempt", "prepaid"))
++    read_only = bool(code or policy or resolved_read or address_in_progress
+                      or state[0] == "ADDRESS_ISSUE" or state[1] == "address")
+     if read_only and not (question_like or code or policy):
+         return None
+@@ -497,14 +508,22 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
+             return Answer(language=lang, text=tools.render("unknown", lang, today))
+         return None
+     if not reserve():
++        trace("local | budget or cooldown")
+         return local_fallback()
+     try:
++        trace("Groq | sending filtered request")
+         result, call = select(data, today)
++        trace("Groq | received valid response")
+     except Exception as exc:
++        trace("local | model unavailable")
+         pause(exc)
+         return local_fallback()
+     if slots.today() != today:
+         return Answer(language=lang, text=slots.reply(lang, 6))
++    if kind is None and day and len(request.split()) == 2:
++        parsed = slots.parse_slot(request, today)
++        if parsed and (call or result.intent != "reschedule" or calendar_choice(result, today) != parsed):
++            return None
+     if call:
+         if kind == "reject_time":
+             return None
+diff --git a/backend/followup.py b/backend/followup.py
+index 941d129..12181ff 100644
+--- a/backend/followup.py
++++ b/backend/followup.py
+@@ -89,6 +89,8 @@ def preserve_local(text, intent, request):
+         return True
+     if flexible(text) or slot_fragment(request):
+         return True
++    if intent is None and any(slots.repair_window(w) != w for w in re.findall("[a-z]+", request.casefold())):
++        return False
+     if intent in ("prepaid", "rto") and not re.search(
+         r"\?|^(?:can|will|how|what|where|is|did|do you|when|why|could|should)\b", normalized(text)
+     ):
+diff --git a/backend/main.py b/backend/main.py
+index 6ba4a8b..fa78ef9 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -320,7 +320,7 @@ def create_app(
+             return say(db, c["id"], slots.reply(c["language"], 5))
+         return propose(db, c, "reattempt", payload, parent=latest[0])
+ 
+-    def respond(db, c, text, code, available, snapshot, *, policy, suggestion=None):
++    def respond(db, c, text, code, available, snapshot, *, policy, suggestion=None, collecting_address=False):
+         """A new request can propose an action. Only the separate confirmation branch commits it."""
+         chat, lang = c["id"], c["language"]
+         kind, request = conv.classify(text)
+@@ -328,6 +328,9 @@ def create_app(
+             kind = "correct"
+         current = slots.today()
+         day, window = slots.parse_request(request, current)
++        if (collecting_address and kind is None and not day and not conv.window_word(request)
++                and not context.flexible(text) and not suggestion):
++            kind = "address"
+         if kind == "cash_short":
+             if c["proposal_id"]:
+                 cancel_proposal(db, c)
+@@ -381,9 +384,21 @@ def create_app(
+                 return conv.ask_window(db, c, day, event, say)
+             window = slots.SLOTS[0]
+         if kind is None and suggestion is None:
+-            if day and not window:
+-                window = conv.previous_slot(db, chat)
+-            elif not day and not window:
++            if not window:
++                previous = conv.previous_slot(db, chat)
++                pending = c["proposed_action"] == "reattempt"
++                # A bare number is meaningful only while choosing a date.
++                if not day and (previous or pending):
++                    day = slots.short_day(request, current)
++                if not day and pending and slots.numeric_date_only(request):
++                    old_window = c["pending_outcome"]["slot"]
++                    cancel_proposal(db, c)
++                    return conv.ask_day(db, c, old_window, event, say)
++                if day:
++                    window = previous
++                    if pending and (slots.numeric_date_only(request) or slots.short_day(request, current)):
++                        window = c["pending_outcome"]["slot"]
++            if not day and not window:
+                 window = conv.window_word(request)
+             if window and not day:
+                 day = conv.previous_day(db, chat)
+@@ -581,7 +596,14 @@ def create_app(
+                 "SELECT address_draft FROM conversations WHERE id=%s", (chat,)
+             ).fetchone()[0]
+             previous = json.loads(Fernet(secret).decrypt(bytes(draft))) if draft else {}
+-            if not address.plausible_place(text):
++            if (not collecting_address and c["reason_code"] != "ADDRESS_ISSUE"
++                    and not code and not conv.landmark(text)
++                    and re.search(r"\b(?:address|adress)\b|पता|முகவரி", text, re.I)
++                    and not re.search(r"\d", text)):
++                # Never silently carry the old city into a new address.
++                save_draft(db, chat, {})
++                return say(db, chat, address.missing({}, lang))
++            if not address.plausible_place(text) or slots.yes(text):
+                 return say(db, chat, address.missing(previous, lang) if not address.complete(previous)
+                            else dialogue.line(lang, "short_text"))
+             marker = conv.landmark(text)
+@@ -593,7 +615,8 @@ def create_app(
+                 fields = {k: v for k, v in fields.items() if v}
+                 fields["landmark"] = marker
+             else:
+-                fields = address.collect(text, previous)
++                fields = (address.collect_reply(text, previous) if collecting_address
++                          else address.collect(text, previous))
+             save_draft(db, chat, fields)
+             if (
+                 not code
+@@ -612,7 +635,9 @@ def create_app(
+                 return say(db, chat, address.missing(fields, lang))
+             if not available or fields["pincode"] != code:
+                 return say(db, chat, dialogue.line(lang, "pin"))
+-            if fields == previous and not marker and not address.pin(text):
++            # Only the four TMS fields may enter a proposed action.
++            fields = {key: fields[key] for key in ("line1", "landmark", "city", "pincode")}
++            if all(previous.get(k) == v for k, v in fields.items()) and not marker and not address.pin(text):
+                 return say(db, chat, dialogue.line(lang, "short_text"))
+             old = db.execute(
+                 "SELECT id,payload FROM actions WHERE conversation_id=%s AND kind='address' AND status='succeeded' ORDER BY completed_at DESC LIMIT 1",
+@@ -679,6 +704,10 @@ def create_app(
+                 """SELECT c.*,t.tms_key_ciphertext,
+                           (SELECT NULLIF(reply_language,'auto') FROM messages WHERE conversation_id=c.id
+                            AND reply_language IS NOT NULL ORDER BY id DESC LIMIT 1) AS preferred_reply,
++                          (SELECT CASE WHEN sender='ai' THEN body END FROM messages
++                           WHERE conversation_id=c.id AND reply_language IS NULL
++                           AND sent_at > now()-interval '30 minutes'
++                           ORDER BY id DESC LIMIT 1) AS last_prompt,
+                           (SELECT id FROM actions WHERE conversation_id=c.id AND status='proposed') AS seen_proposal
+                    FROM conversations c JOIN tenants t USING(tenant_id) WHERE c.id=%s""",
+                 (chat,),
+@@ -690,6 +719,9 @@ def create_app(
+             # Never wait for a pincode HTTP call with a contact lock held.
+             initial_proposal = c["seen_proposal"]
+             initial_version = c["version"]
++            collecting_address = address.collecting(c.pop("last_prompt"))
++            repeat_return = (c["state"] == "resolved" and c["outcome"] == "rto"
++                             and context.local_intent(text) == "rto")
+             suggestion = None
+             snapshot = None
+             private = not stop and not unclear and delivery_tools.other_shipment(text)
+@@ -700,18 +732,21 @@ def create_app(
+                 not stop and not unclear and not private and not choice
+                 and c["handled_by"] == "bot"
+                 and c["state"] not in ("closed", "opted_out", "processing")
+-                and not slots.yes(text)
++                and not slots.yes(text) and not repeat_return
+             ):
+                 if (
+                     not code
+                     and c["address_draft"]
+-                    and (c["outcome"] == "address" or c["state"] != "resolved")
++                    and (collecting_address or c["outcome"] == "address" or c["state"] != "resolved")
+                 ):
+                     code = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))).get(
+                         "pincode", ""
+                     )
+                 # Look up only this chat's shipment and keep HTTP outside SQL locks.
+                 intent, request = conv.classify(text)
++                if (collecting_address and intent is None and not context.flexible(text)
++                        and not conv.window_word(request) and not slots.parse_request(request, slots.today())[0]):
++                    intent = "address"
+                 # No external wait inside the contact lock. Never feed model output to yes().
+                 if intent == "status":
+                     fact = delivery_tools.read("get_shipment_status", c, None, lambda: client(key, tenant), "", slots.today())
+@@ -723,13 +758,14 @@ def create_app(
+                     draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
+                     suggestion = delivery_ai.interpret(
+                         db, c, text, lambda: client(key, tenant),
+-                        address_in_progress=bool(set(draft) - {"city"}),
++                        address_in_progress=collecting_address or bool(set(draft) - {"city"}),
+                     )
+                 if isinstance(suggestion, delivery_ai.Answer):
+                     code = ""
+                 elif ((suggestion and suggestion.intent in ("reschedule", "return", "prepaid"))
+                         or intent in ("address", "rto", "prepaid", "complaint", "received")
+                         or (intent is None and (slots.parse_request(request, slots.today())[0]
++                                                or slots.short_day(request, slots.today())
+                                                 or conv.window_word(request) or context.flexible(text)))):
+                     with client(key, tenant) as api:
+                         snapshot = conv.shipment(api, c["awb"])
+@@ -743,6 +779,8 @@ def create_app(
+                             available = address.serviceable(api, code)
+                     except (httpx.HTTPError, ValueError):
+                         available = None
++            if suggestion is None:
++                delivery_ai.trace("local | Python handling")
+             with db.transaction():
+                 inserted = append_customer(
+                     db, tenant, chat, "STOP" if stop else text, msg.external_id
+@@ -825,7 +863,14 @@ def create_app(
+                         if conv.classify(text)[0] in ("received", "complaint"):
+                             event(db, c, "complaint")
+                         return conv.terminal_handoff(db, c)
+-                    if c["state"] == "resolved" and slots.yes(text):
++                    if (collecting_address and slots.yes(text) and not c["proposal_id"]
++                            and c["version"] == initial_version + 1):
++                        saved = db.execute("SELECT address_draft FROM conversations WHERE id=%s", (chat,)).fetchone()[0]
++                        draft = json.loads(Fernet(secret).decrypt(bytes(saved))) if saved else {}
++                        if not address.complete(draft):
++                            return say(db, chat, address.missing(draft, lang))
++                    if c["state"] == "resolved" and (slots.yes(text) or
++                            (repeat_return and c["outcome"] == "rto")):
+                         return say(
+                             db,
+                             chat,
+@@ -849,7 +894,8 @@ def create_app(
+                             return denied
+                         c = fetch(db, "SELECT * FROM conversation_context WHERE id=%s", (chat,))
+                     elif not (slots.yes(text) and c["proposal_id"]):
+-                        return respond(db, c, text, code, available, snapshot, policy=policy, suggestion=suggestion)
++                        return respond(db, c, text, code, available, snapshot, policy=policy, suggestion=suggestion,
++                                       collecting_address=collecting_address and c["version"] == initial_version + 1)
+                     elif initial_proposal != c["proposal_id"]:
+                         # A concurrent yes cannot approve the next step of a combined request.
+                         return [{"text": dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"])}]
+@@ -974,6 +1020,8 @@ def create_app(
+                                        for e in row["timeline"]))
+                 for item in row["timeline"]:
+                     if item["entry_type"] == "message":
++                        if item["actor"] == "ai" and address.collecting(item["description"]):
++                            address_case = True
+                         item["description"] = privacy.safe_message(
+                             item["description"],
+                             item["actor"],
+diff --git a/backend/slots.py b/backend/slots.py
+index 42207a0..5d77752 100644
+--- a/backend/slots.py
++++ b/backend/slots.py
+@@ -103,10 +103,30 @@ def roman_tamil(text):
+     return any(w in _TAMIL_ROMAN for w in re.findall(r"\b[a-z]+\b", text.lower()))
+ 
+ 
++def repair_window(word):
++    """Correct one typo only within the three full slot names. Never infer consent."""
++    if word in SLOTS or not word.isascii() or not word.isalpha():
++        return word
++    candidates = []
++    for slot in SLOTS:
++        if abs(len(slot) - len(word)) > 1:
++            continue
++        if len(slot) == len(word):
++            errors = [i for i, ch in enumerate(slot) if word[i] != ch]
++            if len(errors) == 1 or (len(errors) == 2 and errors[1] == errors[0]+1
++                    and word[errors[0]:errors[1]+1] == slot[errors[0]:errors[1]+1][::-1]):
++                candidates.append(slot)
++        else:
++            long, short = sorted((word, slot), key=len, reverse=True)
++            if any(long[:i] + long[i+1:] == short for i in range(len(long))):
++                candidates.append(slot)
++    return candidates[0] if len(candidates) == 1 else word
++
++
+ def scheduling_words(text):
+     def word(m):
+         raw = m[0]
+-        canonical = _TERMS.get(raw, raw)
++        canonical = _TERMS.get(raw) or repair_window(raw)
+         # Correct repeated letters only for a known time word, never for consent.
+         short = re.sub(r"([a-z])\1+", r"\1", canonical)
+         return next((slot for slot in SLOTS if re.sub(r"([a-z])\1+", r"\1", slot) == short), canonical)
+@@ -278,9 +298,40 @@ def replacement_day(text):
+     return text
+ 
+ 
++_DMY = re.compile(r"(?<![\d/-])(\d{1,2})([-/])(\d{1,2})\2(\d{4})(?![\d/-])")
++_DAY_NUMBER = re.compile(r"(?:on )?([0-9]{1,2})(st|nd|rd|th)?(?: please)?", re.I)
++
++
++def short_day(text, current):
++    """Only call for a requested date. Match the four-day IST calendar across months."""
++    match = _DAY_NUMBER.fullmatch(text.strip(" .!").casefold())
++    if not match:
++        return None
++    n = int(match[1])
++    suffix = "th" if 11 <= n <= 13 else {1:"st", 2:"nd", 3:"rd"}.get(n % 10, "th")
++    if match[2] and match[2] != suffix:
++        return None
++    for offset in range(4):
++        candidate = current + timedelta(days=offset)
++        if candidate.day == n:
++            return candidate
++    return None
++
++
++def numeric_date_only(text):
++    return bool(_DMY.fullmatch(text.strip(" .!")) or
++                re.fullmatch(r"\d{4}-\d{2}-\d{2}", text.strip(" .!")))
++
++
+ def parse_request(text, current):
+     """Keep a recognized day even when the slot is missing or ambiguous."""
+     text = replacement_day(scheduling_words(text))
++    # Convert calendar dates only. IDs, house numbers and unqualified numbers
++    # cannot enter the date parser through this path.
++    try:
++        text = _DMY.sub(lambda m: date(int(m[4]), int(m[3]), int(m[1])).isoformat(), text)
++    except ValueError:
++        return None, None
+     # A rejected day is not a candidate. Require an explicit replacement day.
+     relative = r"(?:day after tomorrow|today|tomorrow|aaj|kal|parson?)"
+     text = re.sub(
+diff --git a/tests/test_delivery_context.py b/tests/test_delivery_context.py
+new file mode 100644
+index 0000000..6c7477f
+--- /dev/null
++++ b/tests/test_delivery_context.py
+@@ -0,0 +1,142 @@
++"""Conversation-level regressions for dates, private drafts and verified actions."""
++from datetime import date
++import json
++import os
++import unittest
++from unittest.mock import patch
++
++from backend import delivery_ai, slots
++from tests import test_intent_privacy, test_pilot
++
++
++class DeliveryContext(unittest.TestCase):
++    # The fixture intercepts the HTTP transport. No provider or tenant secrets.
++    setUp = test_intent_privacy.ModelRouteTests.setUp
++    tearDown = test_pilot.Pilot.tearDown
++    start = test_pilot.Pilot.start
++    send = test_pilot.Pilot.send
++    data = test_pilot.Pilot.data
++
++    def writes(self):
++        return self.q("""SELECT kind, payload FROM actions
++                         WHERE conversation_id=%s AND status='succeeded'
++                         ORDER BY completed_at""", (self.id,)).fetchall()
++
++    def test_numeric_revisions_and_sunday(self):
++        with patch.object(slots, "today", return_value=date(2026,12,26)):
++            self.start()
++            for text in ("tmr eveninh", "tomorrow evening"):
++                self.assertIn("Sunday", self.send(text)[0]["text"])
++                self.assertIsNone(self.data()["proposal_id"])
++            for text, day, slot in (("29th",29,"evening"), ("28",28,"evening"),
++                                    ("2026-12-28 afternoon",28,"afternoon"), ("29-12-2026",29,"afternoon")):
++                reply = self.send(text)[0]["text"]
++                self.assertIn(f"2026-12-{day}", reply)
++                self.assertIn(slot, reply)
++                self.assertFalse(self.writes())
++            self.send("tomorrow evening")
++            self.send("monday evening")
++            self.send("Yes")
++            self.assertEqual(self.data()["booking"], {"day":"2026-12-28", "slot":"evening"})
++            self.assertEqual(len(self.writes()), 1)
++            self.assertFalse(self.requests)
++
++    def test_dates_outside_context_or_invalid(self):
++        self.start()
++        self.send("25")
++        self.assertIsNone(self.data()["proposal_id"])
++        self.send("tomorrow evening")
++        self.send("31-02-2027")
++        self.send("yes")
++        self.assertFalse(self.writes())
++        self.assertIsNone(self.data()["booking"])
++        today = date(2026,12,31)
++        self.assertEqual(slots.short_day("1st", today), date(2027,1,1))
++        self.assertEqual(slots.parse_slot("02/01/2027 afternoon", today), (date(2027,1,2), "afternoon"))
++        for text in ("4-34/1", "507128", "2th", "00", "32", "55555", "1234567890"):
++            self.assertIsNone(slots.short_day(text, today))
++
++    def test_model_routing_on_available_day_and_fallback(self):
++        self.start()
++        self.result.update(window="evening")
++        with patch.dict(os.environ, DELIVERY_AI_TRACE="true"), self.assertLogs("uvicorn.error", level="INFO") as log:
++            self.send("tmr eveninh")
++        request = json.loads(self.requests[0]["messages"][1]["content"])
++        self.assertEqual(request["text"], "tmr evening")
++        self.assertIn("received valid response", str(log.output))
++        self.assertNotIn("tmr", str(log.output))
++        self.assertFalse(self.writes())
++        self.start()
++        with patch.object(delivery_ai,"reserve",return_value=False):
++            self.assertIn("evening", self.send("tmr eveinng")[0]["text"])
++        self.assertEqual(len(self.requests),1)
++        self.assertFalse(self.writes())
++
++    def test_private_address_after_booking(self):
++        self.start()
++        self.send("tomorrow morning")
++        self.send("yes")
++        self.assertEqual(len(self.writes()),1)
++        with patch.dict(os.environ, DELIVERY_AI_TRACE="true"), self.assertLogs("uvicorn.error", level="INFO") as log:
++            self.send("can u change my address")
++            for fragment in ("Testplace", "507128", "TestplaceWest", "4-34/1"):
++                reply = self.send(fragment)[0]["text"]
++                self.assertIn("city or the locality",reply)
++                self.assertNotIn("choose a new time",reply.lower())
++                self.assertFalse(self.data()["proposal_id"])
++            self.assertNotIn("pincode",reply.lower())
++            for value in ("Testplace", "507128", "4-34/1"):
++                self.assertNotIn(value, self.client.get(self.ops).text)
++                self.assertNotIn(value, str(log.output))
++            self.send("locality")
++            self.send("City: Testville")
++            prompt = self.send("near school")[0]["text"]
++        self.assertIn("4-34/1, TestplaceWest",prompt)
++        self.assertNotIn("Mumbai",prompt)
++        self.assertEqual(len(self.writes()),1)
++        self.assertFalse(self.requests)
++        self.send("yes")
++        self.assertEqual(self.writes()[1],("address",dict(line1="4-34/1, TestplaceWest",
++                         landmark="school", city="Testville", pincode="507128")))
++        self.assertEqual(self.data()["booking"]["slot"], "morning")
++
++    def test_model_can_interpret_a_second_request(self):
++        self.start()
++        self.send("tomorrow evening")
++        self.send("yes")
++        self.result.update(intent="prepaid", day="unknown", window="unknown")
++        self.send("pls switch to online mode instead")
++        self.assertEqual(len(self.requests),1)
++        self.assertEqual(self.data()["proposed_action"], "prepaid")
++        self.assertEqual(len(self.writes()),1)
++
++    def test_repeat_cancellation_is_idempotent(self):
++        self.start()
++        self.send("cancel order")
++        self.send("yes")
++        self.send("cancel order")
++        self.assertEqual(self.data()["state"], "resolved")
++        self.assertEqual(self.data()["handled_by"], "bot")
++        self.assertEqual(self.data()["outcome"], "rto")
++        self.assertEqual(len(self.writes()),1)
++        self.send("STOP")
++        self.assertTrue(self.data()["stopped"])
++
++    def test_house_first_then_city_and_locality(self):
++        self.start()
++        self.send("change my address")
++        self.send("4-34/1")
++        self.send("yes")
++        self.assertFalse(self.writes())
++        self.send("Sampletown")
++        self.send("city")
++        self.send("Locality: Test Square")
++        self.send("near the school")
++        self.send("999999")
++        self.assertIsNone(self.data()["proposal_id"])
++        self.send("400013")
++        self.assertEqual(self.data()["proposed_action"], "address")
++        self.send("yes")
++        self.assertEqual(self.writes()[0][1]["city"], "Sampletown")
++        self.assertEqual(self.writes()[0][1]["line1"], "4-34/1, Test Square")
++        self.assertFalse(self.requests)

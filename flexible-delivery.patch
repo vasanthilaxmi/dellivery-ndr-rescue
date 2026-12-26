@@ -1,0 +1,70 @@
+diff --git a/backend/followup.py b/backend/followup.py
+index ba07094..187d0b0 100644
+--- a/backend/followup.py
++++ b/backend/followup.py
+@@ -9,10 +9,15 @@ def normalized(text):
+ 
+ 
+ def flexible(text):
++    # Strip only delivery verbs at the edges. The entire remainder must be
++    # a time preference, so a condition, negation or address stays intact.
++    value = re.sub(r"^(?:please|pls) | (?:please|pls)$", "", normalized(text))
++    value = re.sub(r"^(?:(?:deliver|send)(?: it)?|bhej(?: do| dena|o)) ", "", value)
++    value = re.sub(r" (?:bhej(?: do| dena|o)|भेज(?: दो| देना|ो)|அனுப்புங்கள்|deliver kar(?: do| dena))$", "", value)
+     return bool(re.fullmatch(
+         r"(?:any ?time|any (?:time )?(?:slot|window)|anything (?:is fine|works)|"
+-        r"any of (?:them|those)|whenever|koi bhi(?: slot| time)?|kabhi bhi|कोई भी|எப்போது வேண்டுமானாலும்)"
+-        r"(?: works| is fine)?(?: for me)?", normalized(text)
++        r"any of (?:them|those)|whenever|koi bhi(?: slot| time)?|kabhi bhi|कभी भी|कोई भी|எப்போது வேண்டுமானாலும்)"
++        r"(?: works| is fine)?(?: for me)?", value
+     ))
+ 
+ 
+diff --git a/tests/test_flexible_window.py b/tests/test_flexible_window.py
+index 0b01fb9..171e396 100644
+--- a/tests/test_flexible_window.py
++++ b/tests/test_flexible_window.py
+@@ -3,7 +3,7 @@ from datetime import date, datetime
+ import unittest
+ from unittest.mock import patch
+ 
+-from backend import slots
++from backend import followup, slots
+ from tests import test_delivery_context as base
+ 
+ 
+@@ -78,3 +78,34 @@ class FlexibleWindow(unittest.TestCase):
+         self.assertFalse(self.writes())
+         self.send("yes")
+         self.assertEqual(self.data()["booking"], {"day": "2026-12-28", "slot": "afternoon"})
++
++    def test_delivery_verb_keeps_flexible_preference_with_ai_enabled(self):
++        self.start("CUSTOMER_NOT_REACHABLE")
++        self.result.update(intent="clarify", day="unknown", window="unknown",
++                           language="hinglish", question="")
++        question = self.send("kabhi bhi bhej do")[0]["text"]
++        self.assertIn("2026-12-28", question)
++        self.assertFalse(self.requests)
++        self.assertIsNone(self.data()["proposal_id"])
++        self.assertIn("2026-12-28", self.send("monday")[0]["text"])
++        self.assertTrue(self.data()["proposal_id"])
++        self.assertFalse(self.writes())
++        self.send("yes")
++        self.assertEqual(self.data()["booking"], {"day": "2026-12-28", "slot": "morning"})
++        self.assertEqual(len(self.writes()), 1)
++
++    def test_delivery_verb_with_day_already_given(self):
++        self.send("today")
++        reply = self.send("please deliver it anytime")[0]["text"]
++        self.assertIn("2026-12-26, evening", reply)
++        self.assertFalse(self.requests)
++        self.assertFalse(self.writes())
++
++    def test_flexibility_requires_a_standalone_preference(self):
++        for text in ("send it whenever", "bhej do kabhi bhi", "koi bhi slot bhej dena",
++                     "कभी भी भेज दो", "எப்போது வேண்டுமானாலும் அனுப்புங்கள்"):
++            self.assertTrue(followup.flexible(text), text)
++        for text in ("do not deliver anytime", "kabhi bhi mat bhejna", "send it anytime after 6",
++                     "deliver anytime tomorrow", "anytime except morning", "send it anywhere",
++                     "STOP", "please send it to Flat 8", "please deliver it"):
++            self.assertFalse(followup.flexible(text), text)

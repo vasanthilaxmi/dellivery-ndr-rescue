@@ -1,0 +1,353 @@
+diff --git a/backend/conversation.py b/backend/conversation.py
+index 8b75896..b4677c8 100644
+--- a/backend/conversation.py
++++ b/backend/conversation.py
+@@ -165,13 +165,16 @@ def ask_day(db, case, window, event, say, rejected=None):
+     result = say(db, chat, slots.day_question(case["language"], window, slots.today(), rejected))
+     prompt = db.execute("SELECT max(id) FROM messages WHERE conversation_id=%s AND sender='ai'",
+                         (chat,)).fetchone()[0]
+-    event(db, case, "slot_day_requested", {"slot": window, "prompt_id": prompt})
++    details = {"prompt_id": prompt, "slot": window}
++    if window == slots.FLEXIBLE:
++        details.update(slot=None, flexible=True)
++    event(db, case, "slot_day_requested", details)
+     return result
+ 
+ 
+ def previous_slot(db, chat):
+     row = db.execute(
+-        """SELECT details->>'slot' FROM timeline_events
++        """SELECT details->>'slot', details->>'flexible' FROM timeline_events
+            WHERE conversation_id=%s AND event_type IN ('slot_day_requested','ai_day_requested')
+            AND occurred_at > now()-interval '30 minutes'
+            AND details->>'prompt_id' = (
+@@ -179,6 +182,8 @@ def previous_slot(db, chat):
+                ORDER BY m.id DESC OFFSET 1 LIMIT 1)
+            ORDER BY id DESC LIMIT 1""", (chat, chat),
+     ).fetchone()
++    if row and row[1] == "true":
++        return slots.FLEXIBLE
+     return row[0] if row and row[0] in slots.SLOTS else None
+ 
+ 
+diff --git a/backend/followup.py b/backend/followup.py
+index 12181ff..ba07094 100644
+--- a/backend/followup.py
++++ b/backend/followup.py
+@@ -12,7 +12,7 @@ def flexible(text):
+     return bool(re.fullmatch(
+         r"(?:any ?time|any (?:time )?(?:slot|window)|anything (?:is fine|works)|"
+         r"any of (?:them|those)|whenever|koi bhi(?: slot| time)?|kabhi bhi|कोई भी|எப்போது வேண்டுமானாலும்)"
+-        r"(?: works| is fine| for me)?", normalized(text)
++        r"(?: works| is fine)?(?: for me)?", normalized(text)
+     ))
+ 
+ 
+@@ -99,6 +99,7 @@ def preserve_local(text, intent, request):
+     s = re.sub(r"^(?:(?:please )?(?:send|deliver|postpone|reschedule|bring|move)(?: (?:it|delivery|the delivery))?(?: (?:on|to|for))? )", "", s)
+     return bool(re.fullmatch(
+         r"(?:yesterday|today|tomorrow|day after tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
++        r"mon|tue|wed|thu|fri|sat|sun|"
+         r"kal|aaj|parso|parson|कल|आज|परसों|நாளை|இன்று|"
+         r"\d{4}-\d{2}-\d{2})(?: (?:morning|afternoon|evening|subah|dopahar|shaam|सुबह|दोपहर|शाम|காலை|மாலை|மதியம்))?"
+         r"|morning|afternoon|evening|subah|dopahar|shaam|सुबह|दोपहर|शाम|காலை|மாலை|மதியம்", s
+diff --git a/backend/main.py b/backend/main.py
+index fa78ef9..cd16a4a 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -252,7 +252,7 @@ def create_app(
+             (Fernet(secret).encrypt(json.dumps(fields).encode()), chat),
+         )
+ 
+-    def propose(db, c, kind, payload, parent=None, *, ask=True, followup=None):
++    def propose(db, c, kind, payload, parent=None, *, ask=True, followup=None, flexible=False):
+         policy = brand_policy.load(db, c["tenant_id"], c["brand"])
+         if kind not in policy.actions or (followup and "reattempt" not in policy.actions):
+             return jobs.handoff(db, c)
+@@ -276,7 +276,8 @@ def create_app(
+             "UPDATE conversations SET state='awaiting_confirmation',resolved_at=NULL,outcome=NULL WHERE id=%s",
+             (c["id"],),
+         )
+-        event(db, c, "slot_proposed" if kind == "reattempt" else kind + "_proposed")
++        details = {"flexible_proposal": str(proposal)} if flexible else None
++        event(db, c, "slot_proposed" if kind == "reattempt" else kind + "_proposed", details)
+         if ask:
+             prompt = dialogue.prompt(c["language"], kind, payload)
+             if kind == "reattempt":
+@@ -304,7 +305,7 @@ def create_app(
+             db.execute("UPDATE conversations SET state='open' WHERE id=%s", (c["id"],))
+             c.update(state="open", outcome=None)
+ 
+-    def change_booking(db, c, choice):
++    def change_booking(db, c, choice, *, flexible=False):
+         # The contact lock is held. Link only to the current verified booking,
+         # so even a second correction cannot branch off an older action.
+         latest = db.execute(
+@@ -318,7 +319,29 @@ def create_app(
+         payload = slots.booking_payload(choice)
+         if all(latest[1].get(k) == payload[k] for k in ("date", "slot")):
+             return say(db, c["id"], slots.reply(c["language"], 5))
+-        return propose(db, c, "reattempt", payload, parent=latest[0])
++        return propose(db, c, "reattempt", payload, parent=latest[0], flexible=flexible)
++
++    def refresh_flexible(db, c):
++        """A delayed Yes must never book a different window without another confirmation."""
++        if c["proposed_action"] != "reattempt":
++            return None
++        payload = c["pending_outcome"]
++        day, current = date.fromisoformat(payload["date"]), slots.today()
++        if day > current or (day == current and not slots.window_started(payload["slot"])):
++            return None
++        if not db.execute(
++            """SELECT 1 FROM timeline_events WHERE conversation_id=%s
++               AND event_type='slot_proposed' AND details->>'flexible_proposal'=%s""",
++            (c["id"], str(c["proposal_id"])),
++        ).fetchone():
++            return None
++        cancel_proposal(db, c)
++        window = slots.flexible_window(day, current)
++        if not window:
++            return conv.ask_day(db, c, slots.FLEXIBLE, event, say, day)
++        if conv.last_success(db, c["id"], "reattempt"):
++            return change_booking(db, c, (day, window), flexible=True)
++        return propose(db, c, "reattempt", slots.booking_payload((day, window)), flexible=True)
+ 
+     def respond(db, c, text, code, available, snapshot, *, policy, suggestion=None, collecting_address=False):
+         """A new request can propose an action. Only the separate confirmation branch commits it."""
+@@ -371,18 +394,22 @@ def create_app(
+             if c["reason_code"] == "CUSTOMER_REFUSED":
+                 return say(db, chat, context.line(lang, "check"))
+             return say(db, chat, context.clarify(c, policy))
+-        if kind is None and context.flexible(text):
++        flexible = kind is None and context.flexible(text)
++        if flexible:
+             # A suggested slot is never committed without a separate confirmation.
+             if c["proposal_id"]:
++                if (updated := refresh_flexible(db, c)) is not None:
++                    return updated
++                if c["proposed_action"] == "reattempt":
++                    return say(db, chat, slots.confirm_flexible(lang, c["pending_outcome"]))
+                 return say(db, chat, dialogue.prompt(lang, c["proposed_action"], c["pending_outcome"]))
+             day = conv.previous_day(db, chat)
+             if day is None:
+-                return say(db, chat, context.clarify(c, policy, context.line(lang, "day")))
+-            if not slots.allowed(day, current):
+-                return say(db, chat, slots.limit_reply(lang, current))
+-            if day == current:
+-                return conv.ask_window(db, c, day, event, say)
+-            window = slots.SLOTS[0]
++                if ("reattempt" not in policy.actions or collecting_address
++                        or (c["reason_code"] not in ("CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED")
++                            and not conv.previous_slot(db, chat))):
++                    return say(db, chat, context.clarify(c, policy, context.line(lang, "day")))
++                return conv.ask_day(db, c, slots.FLEXIBLE, event, say)
+         if kind is None and suggestion is None:
+             if not window:
+                 previous = conv.previous_slot(db, chat)
+@@ -395,7 +422,7 @@ def create_app(
+                     cancel_proposal(db, c)
+                     return conv.ask_day(db, c, old_window, event, say)
+                 if day:
+-                    window = previous
++                    window = None if previous == slots.FLEXIBLE else previous
+                     if pending and (slots.numeric_date_only(request) or slots.short_day(request, current)):
+                         window = c["pending_outcome"]["slot"]
+             if not day and not window:
+@@ -493,7 +520,14 @@ def create_app(
+                     return conv.terminal_handoff(db, c, reason="received")
+             return say(db, chat, conv.reply(lang, kind))
+         if day and not window and kind is None:
+-            window = conv.previous_slot(db, chat)
++            preference = conv.previous_slot(db, chat)
++            if flexible or preference == slots.FLEXIBLE:
++                window = slots.flexible_window(day, current)
++                if not window:
++                    return conv.ask_day(db, c, slots.FLEXIBLE, event, say, day)
++                flexible = True
++            else:
++                window = preference
+         choice = (day, window) if day and window else None
+         followup = None
+         if kind == "address" and choice:
+@@ -561,7 +595,7 @@ def create_app(
+                 if not snapshot or snapshot.get("status") not in ("NDR", "REATTEMPT_SCHEDULED"):
+                     return jobs.handoff(db, c)
+             if choice and conv.last_success(db, chat, "reattempt"):
+-                return change_booking(db, c, choice)
++                return change_booking(db, c, choice, flexible=flexible)
+             if not choice and kind is None:
+                 return say(db, chat, dialogue.line(lang, "redirect"))
+         if c["proposed_action"] == "address" and re.fullmatch(r"no|nahi|नहीं|இல்லை", text, re.I):
+@@ -581,11 +615,8 @@ def create_app(
+                 db,
+                 c,
+                 "reattempt",
+-                {
+-                    "date": choice[0].isoformat(),
+-                    "slot": choice[1],
+-                    "note": "Customer confirmed chat slot",
+-                },
++                slots.booking_payload(choice),
++                flexible=flexible,
+             )
+         if (
+             kind == "address"
+@@ -905,6 +936,8 @@ def create_app(
+                     if kind not in policy.actions:
+                         # A brand may have changed its permissions after the initial prompt.
+                         return jobs.handoff(db, c)
++                    if (updated := refresh_flexible(db, c)) is not None:
++                        return updated
+                     if kind == "reattempt" and not slots.allowed(
+                         date.fromisoformat(payload["date"]), slots.today()
+                     ):
+diff --git a/backend/slots.py b/backend/slots.py
+index 5d77752..5239073 100644
+--- a/backend/slots.py
++++ b/backend/slots.py
+@@ -61,6 +61,50 @@ def allowed(day, current):
+     return current <= day <= current + timedelta(days=3) and day.weekday() != 6
+ 
+ 
++# Local pilot windows from clock_window(). These are proposals, not courier capacity.
++FLEXIBLE = "any"
++WINDOW_STARTS = {"morning": 6, "afternoon": 12, "evening": 17}
++
++
++def window_started(window):
++    return WINDOW_STARTS[window] <= datetime.now(IST).hour
++
++
++def flexible_window(day, current):
++    if not allowed(day, current):
++        return None
++    return next((slot for slot in SLOTS if day > current or not window_started(slot)), None)
++
++
++def confirm_flexible(lang, payload):
++    template = {
++        "en": "To book {day}, {slot}, please reply Yes.",
++        "hinglish": "{day} ko {slot} ki booking ke liye Haan likhein.",
++        "hi": "{day} को {slot} की बुकिंग के लिए हाँ लिखें।",
++        "ta": "{day} {slot} டெலிவரியை உறுதி செய்ய ஆம் என எழுதவும்.",
++    }[lang]
++    return template.format(day=payload["date"], slot=WORDS[lang][SLOTS.index(payload["slot"])])
++
++
++def flexible_question(lang, current, rejected=None):
++    options = [day for day in sorted(available_days(current)) if flexible_window(day, current)]
++    if rejected == current and allowed(current, current) and current not in options:
++        reason = ("All of today’s windows have started.", "Aaj ke sabhi slot shuru ho chuke hain.",
++                  "आज के सभी स्लॉट शुरू हो चुके हैं।", "இன்றைய நேரங்கள் அனைத்தும் தொடங்கிவிட்டன.")
++    elif rejected and rejected.weekday() == 6:
++        reason = ("We don’t deliver on Sundays.", "Sunday ko delivery nahi hoti.",
++                  "रविवार को डिलीवरी नहीं होती।", "ஞாயிறு டெலிவரி இல்லை.")
++    elif rejected:
++        reason = ("That date is unavailable.", "Yeh din available nahi hai.",
++                  "यह तारीख उपलब्ध नहीं है।", "இந்த நாள் கிடைக்கவில்லை.")
++    else:
++        reason = ("",) * 4
++    index = ("en", "hinglish", "hi", "ta").index(lang)
++    question = ("I’ll suggest a time. Which day works for you?", "Koi bhi slot chalega. Kaunsa din chahiye?",
++                "कोई भी समय ठीक है। कौन सी तारीख चुनेंगे?", "எந்த நேரமும் சரி. எந்த நாள் வசதி?")[index]
++    return " ".join(x for x in (reason[index], question, ", ".join(d.isoformat() for d in options)) if x)
++
++
+ def available_days(current):
+     """Use the same dates for chat and quick buttons. Default to the next delivery day."""
+     candidates = (current + timedelta(days=i) for i in (1, 2, 3, 0))
+@@ -472,6 +516,8 @@ def past_reply(lang, current):
+ 
+ 
+ def day_question(lang, slot, current, rejected=None):
++    if slot == FLEXIBLE:
++        return flexible_question(lang, current, rejected)
+     dates = ", ".join(d.isoformat() for d in sorted(available_days(current)))
+     if rejected and rejected < current:
+         reason = past_reply(lang, current)
+diff --git a/tests/test_flexible_window.py b/tests/test_flexible_window.py
+new file mode 100644
+index 0000000..0b01fb9
+--- /dev/null
++++ b/tests/test_flexible_window.py
+@@ -0,0 +1,80 @@
++"""Flexible delivery requests use the local calendar and require confirmation."""
++from datetime import date, datetime
++import unittest
++from unittest.mock import patch
++
++from backend import slots
++from tests import test_delivery_context as base
++
++
++class FlexibleWindow(unittest.TestCase):
++    tearDown = base.DeliveryContext.tearDown
++    start = base.DeliveryContext.start
++    send = base.DeliveryContext.send
++    data = base.DeliveryContext.data
++    writes = base.DeliveryContext.writes
++
++    def setUp(self):
++        base.DeliveryContext.setUp(self)
++        self.enterContext(patch.object(slots, "today", return_value=date(2026, 12, 26)))
++        self.clock = self.enterContext(patch.object(slots, "datetime", wraps=datetime))
++        self.at(14)
++        self.start("FUTURE_DELIVERY_REQUESTED")
++
++    def at(self, hour):
++        self.clock.now.return_value = datetime(2026, 12, 26, hour, tzinfo=slots.IST)
++
++    def test_flexible_first_survives_sunday_and_repetition(self):
++        self.result.update(day="unknown", window="unknown",
++                           question="Which day would you like the delivery after work?")
++        self.send("bro cud u dlvr after wrk pls")
++        self.assertIn("Which day", self.send("anytime works")[0]["text"])
++        self.assertIn("Sunday", self.send("tmr")[0]["text"])
++        self.assertIsNone(self.data()["proposal_id"])
++        self.assertIn("2026-12-26, evening", self.send("sat")[0]["text"])
++        proposal = self.data()["proposal_id"]
++        self.assertTrue(proposal)
++        self.assertIn("reply Yes", self.send("anytime works")[0]["text"])
++        self.assertEqual(proposal, self.data()["proposal_id"])
++        self.assertFalse(self.writes())
++        self.assertEqual(len(self.requests), 1)
++        self.send("Yes")
++        self.assertEqual(self.data()["booking"], {"day": "2026-12-26", "slot": "evening"})
++        self.assertEqual(len(self.writes()), 1)
++
++    def test_day_first_then_flexible(self):
++        self.send("sat")
++        self.assertIn("2026-12-26, evening", self.send("anytime works for me")[0]["text"])
++        self.assertFalse(self.requests)
++        self.assertFalse(self.writes())
++
++    def test_last_window_has_started(self):
++        self.at(17)
++        self.send("today")
++        reply = self.send("anytime")[0]["text"]
++        self.assertNotIn("2026-12-26", reply)
++        self.assertIn("2026-12-28", reply)
++        self.assertIsNone(self.data()["proposal_id"])
++        self.assertIn("2026-12-28, morning", self.send("28th")[0]["text"])
++        self.assertFalse(self.writes())
++
++    def test_delayed_confirmation_needs_new_approval(self):
++        self.at(10)
++        self.send("today")
++        self.assertIn("afternoon", self.send("anything works")[0]["text"])
++        original = self.data()["proposal_id"]
++        self.at(12)
++        self.assertIn("evening", self.send("yes")[0]["text"])
++        self.assertNotEqual(original, self.data()["proposal_id"])
++        self.assertFalse(self.writes())
++        self.at(18)
++        self.assertIn("2026-12-28", self.send("yes")[0]["text"])
++        self.assertIsNone(self.data()["proposal_id"])
++        self.assertFalse(self.writes())
++
++    def test_explicit_choice_overrides_flexibility(self):
++        self.send("anytime")
++        self.assertIn("2026-12-28, afternoon", self.send("mon afternoon")[0]["text"])
++        self.assertFalse(self.writes())
++        self.send("yes")
++        self.assertEqual(self.data()["booking"], {"day": "2026-12-28", "slot": "afternoon"})
