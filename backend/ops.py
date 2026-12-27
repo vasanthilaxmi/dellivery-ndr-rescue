@@ -41,7 +41,7 @@ def install(app, database, tenant_for_web, history, ticket):
         with database() as db, db.cursor(row_factory=dict_row) as cur:
             tenant = tenant_for_web()
             rows = cur.execute(
-                """SELECT c.id,c.awb,c.brand,c.reason_code,c.language,c.handled_by,c.state,c.outcome,c.created_at,c.first_reply_at,
+                """SELECT c.id,c.awb,c.brand,c.reason_code,c.language,c.handled_by,c.state,c.outcome,c.proposed_action,c.created_at,c.attempted_at,c.resolved_at,c.first_reply_at,
               EXISTS(SELECT 1 FROM opt_outs o WHERE o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash) stopped,
               (SELECT max(sent_at) FROM messages m WHERE m.conversation_id=c.id) last_activity
               FROM conversation_context c JOIN ndr_events n USING(tenant_id,ndr_id,awb)
@@ -50,17 +50,25 @@ def install(app, database, tenant_for_web, history, ticket):
             ).fetchall()
             metrics = cur.execute(
                 """SELECT count(*) FILTER(WHERE EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND sender IN ('ops','ai'))) contacted,
+                 count(*) FILTER(WHERE c.first_reply_at IS NOT NULL) replied,
+                 count(*) FILTER(WHERE EXISTS(SELECT 1 FROM actions a WHERE a.conversation_id=c.id AND a.kind='reattempt' AND a.status='succeeded')) booked,
                  count(*) FILTER(WHERE c.state='resolved') resolved,
                  count(*) FILTER(WHERE c.state='resolved' AND c.outcome='reattempt') reattempt,
                  count(*) FILTER(WHERE c.state='resolved' AND c.outcome='address') address,
                  count(*) FILTER(WHERE c.state='resolved' AND c.outcome='prepaid') prepaid,
                  count(*) FILTER(WHERE c.state='resolved' AND c.outcome='rto') rto,
+                 count(*) FILTER(WHERE c.state IN ('open','awaiting_confirmation','processing') AND o.phone_hash IS NULL) pending,
+                 count(*) FILTER(WHERE c.handled_by='human' AND c.state NOT IN ('closed','opted_out') AND o.phone_hash IS NULL) needs_review,
+                 count(*) FILTER(WHERE c.state='processing') processing,
                  count(*) FILTER(WHERE c.handled_by='human') human,
-                 count(*) FILTER(WHERE c.state='opted_out' OR EXISTS(SELECT 1 FROM ndr_events n2 JOIN opt_outs o ON o.tenant_id=n2.tenant_id AND o.phone_hash=n2.phone_hash WHERE n2.tenant_id=c.tenant_id AND n2.ndr_id=c.ndr_id)) opted_out,
+                 count(*) FILTER(WHERE c.state='opted_out' OR o.phone_hash IS NOT NULL) opted_out,
                  count(distinct c.awb) eligible,
                  count(distinct c.awb) FILTER(WHERE c.state='resolved' AND c.outcome IN ('reattempt','address','prepaid')) actioned,
                  count(distinct r.awb) rescued,round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.attempted_at)/60))::numeric,1) AS minutes
-                 FROM conversation_context c LEFT JOIN rescued_shipments r USING(tenant_id,awb)
+                 FROM conversation_context c
+                 JOIN ndr_events n USING(tenant_id,ndr_id,awb)
+                 LEFT JOIN opt_outs o ON o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash
+                 LEFT JOIN rescued_shipments r USING(tenant_id,awb)
                  WHERE c.tenant_id=%s""",
                 (tenant,),
             ).fetchone()

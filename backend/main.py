@@ -1031,15 +1031,28 @@ def create_app(
         with database() as db, db.cursor(row_factory=dict_row) as cur:
             row = cur.execute(
                 """SELECT c.tenant_id,c.awb,c.brand,c.reason_code,c.state,c.language,c.handled_by,c.proposal_id,c.proposed_action,c.outcome,
+                c.attempted_at,
+                CASE WHEN %s THEN NULL ELSE c.pending_outcome END AS pending_outcome,
                 COALESCE((SELECT reply_language FROM messages WHERE conversation_id=c.id
                           AND reply_language IS NOT NULL ORDER BY id DESC LIMIT 1),'auto') AS reply_language,
                 EXISTS(SELECT 1 FROM opt_outs o WHERE o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash) stopped
                 FROM conversation_context c JOIN ndr_events n USING(tenant_id,ndr_id,awb) WHERE c.id=%s""",
-                (chat,),
+                (staff_view, chat),
             ).fetchone()
             if not row or (row["tenant_id"] != browse_tenant()):
                 raise HTTPException(404, "Unknown chat.")
             tenant = row.pop("tenant_id")
+            if not staff_view:
+                policy = brand_policy.load(db, tenant, row["brand"])
+                row["allowed_actions"] = list(policy.actions)
+                row["supported_languages"] = list(policy.languages)
+                saved_addr = cur.execute(
+                    """SELECT payload FROM actions WHERE conversation_id=%s
+                       AND kind='address' AND status='succeeded'
+                       ORDER BY completed_at DESC LIMIT 1""",
+                    (chat,),
+                ).fetchone()
+                row["updated_address"] = saved_addr["payload"] if saved_addr else None
             row["booking"] = cur.execute(
                 """SELECT payload->>'date' AS day,payload->>'slot' AS slot FROM actions WHERE conversation_id=%s AND kind='reattempt' AND status='succeeded' ORDER BY completed_at DESC LIMIT 1""",
                 (chat,),

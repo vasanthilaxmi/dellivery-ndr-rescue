@@ -3,8 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Resolve a failed delivery — reschedule your slot, update your address, switch to online payment, or manage delivery preferences in your language."
+    />
     <title>Dellivery · NDR Rescue</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23046b59'/%3E%3Cpath d='M8 12l8-5 8 5v8l-8 5-8-5zM8 12l8 5 8-5M16 17v8' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23046b59'/%3E%3Cpath d='M8 11.5 16 7l8 4.5v9L16 25l-8-4.5z M8 11.5l8 4.5 8-4.5M16 16v9' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
@@ -12,19 +20,50 @@
       <header>
         <nav>
           <div class="brand">
-            <span class="logo"><icon name="box" size="24"></icon></span
+            <span class="logo"><icon name="box" size="22"></icon></span
             >Dellivery<span class="divider"></span><strong>NDR Rescue</strong>
           </div>
-          <button v-if="staff" class="outline signout" @click="logout">
-            Sign out</button
-          ><small class="mode"
-            :title="config?.live ? 'Courier requests use the TMS sandbox.' : 'Demo shipments only. Chat AI is configured separately.'"
-            ><i></i
-            >{{ config?.live ? "TMS sandbox" : "Local simulator" }}</small
-          >
+          <div class="nav-right">
+            <span v-if="guest && chat" class="privacy-tag">
+              <icon name="lock" size="13"></icon><span>Private link</span>
+            </span>
+            <label
+              v-if="guest && chat && !human && !stopped && chat.state !== 'closed'"
+              class="nav-lang"
+            >
+              <span class="sr-only">Reply language</span>
+              <select
+                id="guest-language"
+                aria-label="Reply language"
+                :value="chat.reply_language || 'auto'"
+                :disabled="busy"
+                @change="chooseLanguage($event.target)"
+              >
+                <option value="auto">
+                  Auto · {{ langNames[chat.language] || 'English' }}
+                </option>
+                <option
+                  v-for="code in supportedLanguages"
+                  :key="code"
+                  :value="code"
+                >
+                  {{ langNames[code] || code }}
+                </option>
+              </select>
+            </label>
+            <button v-if="staff" class="outline signout" @click="logout">
+              Sign out
+            </button>
+            <small
+              class="mode"
+              :title="config?.live ? 'Courier requests use the TMS sandbox.' : 'Demo shipments only. Chat AI is configured separately.'"
+              ><i></i
+              >{{ config?.live ? "TMS sandbox" : "Local simulator" }}</small
+            >
+          </div>
         </nav>
       </header>
-      <main>
+      <main :class="{ 'guest-main': guest }">
         <p v-if="error" role="alert">{{ error }}</p>
         <form
           v-if="!staff && !guest"
@@ -48,7 +87,8 @@
           >
         </form>
         <template v-else>
-          <div class="toolbar">
+          <!-- Toolbar -->
+          <div class="toolbar" :class="{ 'guest-toolbar': guest }">
             <div>
               <p class="eyebrow">
                 {{ guest ? "DELIVERY SUPPORT" : "DELIVERY OPERATIONS" }}
@@ -56,7 +96,7 @@
               <h1>
                 {{
                   guest
-                    ? "Your delivery"
+                    ? t.pageTitle
                     : ops && !chat
                       ? "Recovery desk"
                       : ops
@@ -87,28 +127,38 @@
                 /><button :disabled="busy">Open shipment</button>
               </form>
               <template v-else-if="!chat">
-                <span class="eyebrow" title="These settings apply only to the next simulated shipment.">New demo case</span>
-                <label class="case-setting">Failure reason
-                <select aria-label="Failure reason" v-model="reason">
-                  <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
-                  <option value="FUTURE_DELIVERY_REQUESTED">
-                    Later delivery
-                  </option>
-                  <option value="ADDRESS_ISSUE">Wrong address</option>
-                  <option value="COD_NOT_READY">Cash unavailable</option>
-                  <option value="CUSTOMER_REFUSED">Refused</option>
-                </select>
+                <span
+                  class="eyebrow"
+                  title="These settings apply only to the next simulated shipment."
+                  >New demo case</span
+                >
+                <label class="case-setting"
+                  >Failure reason
+                  <select aria-label="Failure reason" v-model="reason">
+                    <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
+                    <option value="FUTURE_DELIVERY_REQUESTED">
+                      Later delivery
+                    </option>
+                    <option value="ADDRESS_ISSUE">Wrong address</option>
+                    <option value="COD_NOT_READY">Cash unavailable</option>
+                    <option value="CUSTOMER_REFUSED">Refused</option>
+                  </select>
                 </label>
-                <label class="case-setting">Greeting language
-                <select aria-label="Greeting language" v-model="language">
-                  <option value="en">English</option>
-                  <option value="hi">हिन्दी</option>
-                  <option value="ta">தமிழ்</option>
-                  <option value="hinglish">Hinglish</option>
-                </select>
+                <label class="case-setting"
+                  >Greeting language
+                  <select aria-label="Greeting language" v-model="language">
+                    <option value="en">English</option>
+                    <option value="hi">हिन्दी</option>
+                    <option value="ta">தமிழ்</option>
+                    <option value="hinglish">Hinglish</option>
+                  </select>
                 </label>
-                <button class="outline" :disabled="busy" @click="start(true)"
-                  title="Start a separate demo case that simulates a lost courier response">
+                <button
+                  class="outline"
+                  :disabled="busy"
+                  @click="start(true)"
+                  title="Start a separate demo case that simulates a lost courier response"
+                >
                   Test lost response
                 </button>
                 <button :disabled="busy" @click="start()">
@@ -117,44 +167,65 @@
               >
             </div>
           </div>
+
+          <!-- Staff Ops Dashboard -->
           <section v-if="staff && ops && !chat">
-            <div class="stats">
-              <div
-                class="card"
-                v-for="(value, label) in {
-                  Contacted: metrics.contacted,
-                  Resolved: metrics.resolved,
-                  Rescued:
-                    metrics.rate == null ? 'Pending' : metrics.rate + '%',
-                  'Median resolution':
-                    metrics.minutes == null
-                      ? '—'
-                      : Math.round(metrics.minutes) + ' min',
-                }"
-                :key="label"
-              >
-                <small>{{ label }}</small><strong>{{ value ?? "—" }}</strong>
+            <div class="stats ops-stats">
+              <div class="card">
+                <small>Contacted</small>
+                <strong class="tabular">{{ metrics.contacted ?? "—" }}</strong>
+              </div>
+              <div class="card">
+                <small>Replied</small>
+                <strong class="tabular">{{ metrics.replied ?? "—" }}</strong>
+              </div>
+              <div class="card">
+                <small>Booked</small>
+                <strong class="tabular">{{ metrics.booked ?? "—" }}</strong>
+                <span class="stat-hint">Re-attempts</span>
+              </div>
+              <div class="card">
+                <small>Resolved</small>
+                <strong class="tabular">{{ metrics.resolved ?? "—" }}</strong>
+              </div>
+              <div class="card">
+                <small>Rescued</small>
+                <strong class="tabular">{{
+                  metrics.rate == null ? "Pending" : metrics.rate + "%"
+                }}</strong>
+                <span class="stat-hint">Delivered after NDR</span>
+              </div>
+              <div class="card">
+                <small>Median resolution</small>
+                <strong class="tabular">{{
+                  metrics.minutes == null
+                    ? "—"
+                    : Math.round(metrics.minutes) + " min"
+                }}</strong>
+                <span class="stat-hint">Target &lt; 2 hrs</span>
               </div>
             </div>
-            <p class="rescue-cost">
-              <span>Verified rescues <strong>{{ metrics.rescued ?? 0 }}</strong></span>
+            <div class="ops-strip">
+              <span>Verified rescues <strong class="tabular">{{ metrics.rescued ?? 0 }}</strong></span>
               <span>Cost per rescue
-                <strong>{{ metrics.cost_per_rescue_inr == null ? 'Pending' : '₹' + metrics.cost_per_rescue_inr.toFixed(2) }}</strong>
+                <strong class="tabular">{{
+                  metrics.cost_per_rescue_inr == null
+                    ? "Pending"
+                    : "₹" + metrics.cost_per_rescue_inr.toFixed(2)
+                }}</strong>
               </span>
-              <span>AI calls <strong>{{ metrics.ai_calls ?? 0 }}</strong></span>
-              <span v-if="metrics.ai_calls">AI cost <strong>₹{{ (metrics.ai_cost_inr ?? 0).toFixed(4) }}</strong></span>
-              <button class="link" type="button" @click="toggleBrands">
+              <span>AI calls <strong class="tabular">{{ metrics.ai_calls ?? 0 }}</strong></span>
+              <span v-if="metrics.ai_calls">AI cost <strong class="tabular">₹{{ (metrics.ai_cost_inr ?? 0).toFixed(4) }}</strong></span>
+              <button class="link strip-action" type="button" @click="toggleBrands">
                 {{ showBrands ? "Hide brand policies" : "Brand policies" }}
               </button>
-            </p>
+            </div>
             <div class="breakdown">
-              <span>Actioned<strong>{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
-              <span>Re-attempt<strong>{{ metrics.reattempt ?? 0 }}</strong></span>
-              <span>Address<strong>{{ metrics.address ?? 0 }}</strong></span>
-              <span>Prepaid<strong>{{ metrics.prepaid ?? 0 }}</strong></span>
-              <span>RTO<strong>{{ metrics.rto ?? 0 }}</strong></span>
-              <span>Human<strong>{{ metrics.human ?? 0 }}</strong></span>
-              <span>Opted out<strong>{{ metrics.opted_out ?? 0 }}</strong></span>
+              <span>Actioned<strong class="tabular">{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
+              <span>Re-attempt<strong class="tabular">{{ metrics.reattempt ?? 0 }}</strong></span>
+              <span>Address<strong class="tabular">{{ metrics.address ?? 0 }}</strong></span>
+              <span>Prepaid<strong class="tabular">{{ metrics.prepaid ?? 0 }}</strong></span>
+              <span>RTO<strong class="tabular">{{ metrics.rto ?? 0 }}</strong></span>
             </div>
             <section v-if="showBrands" class="card brand-panel">
               <div class="brand-head">
@@ -213,6 +284,21 @@
               </form>
             </section>
             <section class="card queue">
+              <div class="queue-tabs" role="tablist" aria-label="Queue views">
+                <button
+                  v-for="tab in opsTabs"
+                  :key="tab.key"
+                  type="button"
+                  role="tab"
+                  class="queue-tab"
+                  :class="{ active: filter === tab.key }"
+                  :aria-selected="filter === tab.key"
+                  @click="filter = tab.key"
+                >
+                  <span>{{ tab.label }}</span>
+                  <b class="tabular">{{ tab.count }}</b>
+                </button>
+              </div>
               <div class="filters">
                 <h2>Cases · {{ filtered.length }}</h2>
                 <input
@@ -223,29 +309,22 @@
                 <select v-model="reasonFilter" aria-label="Failure reason filter">
                   <option value="">All reasons</option>
                   <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
-                  <option value="FUTURE_DELIVERY_REQUESTED">Later delivery</option>
                   <option value="ADDRESS_ISSUE">Address issue</option>
+                  <option value="FUTURE_DELIVERY_REQUESTED">Later delivery</option>
                   <option value="COD_NOT_READY">Cash unavailable</option>
                   <option value="CUSTOMER_REFUSED">Refused</option>
                 </select>
-                <select v-model="languageFilter" aria-label="Language filter">
+                <select v-model="langFilter" aria-label="Language filter">
                   <option value="">All languages</option>
                   <option value="en">English</option>
                   <option value="hinglish">Hinglish</option>
                   <option value="hi">हिन्दी</option>
                   <option value="ta">தமிழ்</option>
                 </select>
-                <select v-model="filter" aria-label="Case filter">
-                  <option value="">All states</option>
-                  <option value="open">Open</option>
-                  <option value="awaiting_confirmation">
-                    Awaiting confirmation
-                  </option>
-                  <option value="processing">Checking TMS</option>
-                  <option value="human">Human review</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="opted_out">Opted out</option>
-                  <option value="closed">Closed</option>
+                <select v-model="sortBy" aria-label="Sort cases">
+                  <option value="urgent">Urgent first</option>
+                  <option value="latest">Latest activity</option>
+                  <option value="oldest">Oldest attempt</option>
                 </select>
               </div>
               <div v-if="!filtered.length" class="empty">
@@ -256,7 +335,7 @@
                 <p>
                   {{
                     cases.length
-                      ? "Clear a filter to see more cases."
+                      ? "Clear a filter or switch tabs to see more cases."
                       : config.live
                         ? "Open a shipment with its AWB."
                         : "Choose a failure reason and language above, then select New case."
@@ -272,41 +351,604 @@
                       <th>Language</th>
                       <th>Owner</th>
                       <th>Result or state</th>
+                      <th title="Time elapsed since the failed delivery attempt (or total time to resolve)">Time open</th>
                       <th>Latest · IST</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="c in filtered" :key="c.id" @click="view(c.id)">
+                    <tr
+                      v-for="c in filtered"
+                      :key="c.id"
+                      :class="{ 'row-urgent': isUrgentCase(c) }"
+                      @click="view(c.id)"
+                    >
                       <td>
-                        <button class="link">{{ c.awb }}</button><small>{{
-                          c.brand
-                        }}</small>
+                        <button class="link tabular">{{ c.awb }}</button>
+                        <small class="cell-sub">{{ c.brand || "—" }}</small>
+                      </td>
+                      <td>{{ opsReasonLabel(c.reason_code) }}</td>
+                      <td>{{ langNames[c.language] || c.language }}</td>
+                      <td>
+                        <span
+                          class="owner-tag"
+                          :class="{ human: c.handled_by === 'human' }"
+                        >
+                          {{ c.handled_by === "human" ? "Human" : "Bot" }}
+                        </span>
                       </td>
                       <td>
-                        {{ c.reason_code.toLowerCase().replaceAll("_", " ") }}
+                        <span class="state-badge" :class="caseTone(c)">
+                          {{ caseStateLabel(c) }}
+                        </span>
                       </td>
-                      <td>{{ c.language }}</td>
-                      <td>{{ c.handled_by }}</td>
                       <td>
-                        <small class="mode">{{
-                          c.stopped
-                            ? "opted out"
-                            : (c.outcome || c.state).replaceAll("_", " ")
-                        }}</small>
+                        <span
+                          class="age-pill tabular"
+                          :class="ageTone(c)"
+                          :title="c.state === 'resolved' ? 'Resolved in ' + caseAge(c) : 'Elapsed since failed attempt'"
+                        >
+                          {{ c.state === "resolved" ? "in " + caseAge(c) : caseAge(c) }}
+                        </span>
                       </td>
-                      <td>{{ time(c.last_activity || c.created_at) }}</td>
+                      <td class="tabular">{{ time(c.last_activity || c.created_at) }}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </section>
             <footer>
-              Refreshes every 4 seconds · Rescues require verified delivery. A
-              scheduled attempt alone is insufficient.
+              Refreshes every 4 seconds · Rescues require verified delivery.
+              Booked re-attempts are counted separately · Time open highlights
+              unresolved cases past 30 min (amber) and 2 hrs (red).
             </footer>
           </section>
-          <template v-if="chat">
-            <div class="tools manage" v-if="staff">
+
+          <!-- Customer Interface (Guest View) -->
+          <template v-if="guest">
+            <div v-if="!chat && !error" class="card empty guest-loading">
+              <icon name="box" size="32"></icon>
+              <h2>Loading your delivery…</h2>
+              <p>Please wait a moment while we fetch your shipment details.</p>
+            </div>
+            <div v-else-if="chat" class="guest-layout">
+              <!-- Shipment Summary & Guided Recovery Sidebar -->
+              <aside class="guest-side" aria-label="Shipment summary and delivery options">
+                <section class="card shipment-card">
+                  <div class="shipment-top">
+                    <div class="shipment-id">
+                      <span class="mini-label">{{ t.shipment }}</span>
+                      <div class="awb-row">
+                        <strong class="awb-code">{{ chat.awb }}</strong>
+                        <span v-if="chat.brand" class="brand-tag">{{ chat.brand }}</span>
+                      </div>
+                    </div>
+                    <span
+                      class="state-badge"
+                      :class="statusTone"
+                      >{{ status }}</span
+                    >
+                  </div>
+
+                  <dl class="shipment-meta">
+                    <div>
+                      <dt>{{ t.issue }}</dt>
+                      <dd class="reason-val">{{ reasonLabel }}</dd>
+                    </div>
+                    <div v-if="chat.attempted_at">
+                      <dt>{{ t.lastAttempt }}</dt>
+                      <dd class="tabular">{{ fullTime(chat.attempted_at) }}</dd>
+                    </div>
+                    <div v-if="chat.booking">
+                      <dt>{{ t.reattempt }}</dt>
+                      <dd class="ok tabular">
+                        {{ dayLabel(chat.booking.day) }} · {{ slotLabel(chat.booking.slot) }}
+                        <span class="meta-sub">{{ slotRange(chat.booking.slot) }} IST</span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <!-- Verified Address Summary -->
+                  <div v-if="chat.updated_address" class="verified-note">
+                    <div class="verified-head">
+                      <icon name="checkCircle" size="15"></icon>
+                      <span>{{ t.addressSaved }}</span>
+                    </div>
+                    <p>
+                      {{ chat.updated_address.line1 }}, {{ chat.updated_address.landmark }},
+                      {{ chat.updated_address.city }} –
+                      <strong class="tabular">{{ chat.updated_address.pincode }}</strong>
+                    </p>
+                  </div>
+
+                  <!-- Prepaid Link Notice -->
+                  <div v-if="chat.outcome === 'prepaid'" class="verified-note info">
+                    <div class="verified-head">
+                      <icon name="card" size="15"></icon>
+                      <span>{{ t.prepaidRequested }}</span>
+                    </div>
+                    <p>{{ t.prepaidCaveat }}</p>
+                    <a
+                      v-if="latestPaymentLink"
+                      class="payment-btn"
+                      :href="latestPaymentLink"
+                      target="_blank"
+                      rel="noreferrer"
+                      >{{ t.openPayLink }}</a
+                    >
+                  </div>
+
+                  <!-- Return Notice -->
+                  <div v-if="chat.outcome === 'rto' && chat.state === 'resolved'" class="verified-note muted">
+                    <div class="verified-head">
+                      <icon name="returnBox" size="15"></icon>
+                      <span>{{ t.rtoSaved }}</span>
+                    </div>
+                    <p>{{ t.rtoNote }}</p>
+                  </div>
+
+                  <!-- Booking Disclaimer -->
+                  <p v-if="chat.booking && chat.outcome !== 'rto'" class="meta-footnote">
+                    {{ t.noExactTime }}
+                  </p>
+                </section>
+
+                <!-- Quick Recovery Actions Card (Desktop + expandable mobile) -->
+                <section v-if="canAct" class="card actions-card">
+                  <div class="actions-head">
+                    <h2>{{ t.howToHelp }}</h2>
+                    <small>{{ t.confirmFirst }}</small>
+                  </div>
+
+                  <div class="action-grid">
+                    <button
+                      v-if="canDo('reattempt')"
+                      type="button"
+                      class="action-tile"
+                      :class="{ active: activePanel === 'reschedule' }"
+                      :disabled="busy"
+                      @click="togglePanel('reschedule')"
+                    >
+                      <span class="tile-icon"><icon name="calendar" size="18"></icon></span>
+                      <span class="tile-copy">
+                        <strong>{{ chat.booking ? t.changeSlot : t.reschedule }}</strong>
+                        <small>{{ t.rescheduleHint }}</small>
+                      </span>
+                    </button>
+
+                    <button
+                      v-if="canDo('address')"
+                      type="button"
+                      class="action-tile"
+                      :class="{ active: activePanel === 'address' }"
+                      :disabled="busy"
+                      @click="togglePanel('address')"
+                    >
+                      <span class="tile-icon"><icon name="pin" size="18"></icon></span>
+                      <span class="tile-copy">
+                        <strong>{{ t.updateAddress }}</strong>
+                        <small>{{ t.addressHint }}</small>
+                      </span>
+                    </button>
+
+                    <button
+                      v-if="canDo('prepaid') && chat.outcome !== 'prepaid'"
+                      type="button"
+                      class="action-tile"
+                      :class="{ active: activePanel === 'prepaid' }"
+                      :disabled="busy"
+                      @click="togglePanel('prepaid')"
+                    >
+                      <span class="tile-icon"><icon name="card" size="18"></icon></span>
+                      <span class="tile-copy">
+                        <strong>{{ t.payOnline }}</strong>
+                        <small>{{ t.payHint }}</small>
+                      </span>
+                    </button>
+
+                    <button
+                      v-if="canDo('rto')"
+                      type="button"
+                      class="action-tile"
+                      :class="{ active: activePanel === 'return' }"
+                      :disabled="busy"
+                      @click="togglePanel('return')"
+                    >
+                      <span class="tile-icon"><icon name="returnBox" size="18"></icon></span>
+                      <span class="tile-copy">
+                        <strong>{{ t.returnOrder }}</strong>
+                        <small>{{ t.returnHint }}</small>
+                      </span>
+                    </button>
+                  </div>
+
+                  <!-- Active Panel Content (Desktop Sidebar) -->
+                  <div v-if="activePanel === 'reschedule'" class="panel-body">
+                    <div class="panel-header">
+                      <strong>{{ t.pickDaySlot }}</strong>
+                      <button type="button" class="icon-btn" aria-label="Close" @click="activePanel = ''">
+                        <icon name="x" size="16"></icon>
+                      </button>
+                    </div>
+                    <p class="panel-note">{{ t.dayRules }}</p>
+                    <div class="day-chips" role="group" aria-label="Delivery date">
+                      <button
+                        v-for="d in config.days"
+                        :key="d"
+                        type="button"
+                        class="day-chip"
+                        :class="{ selected: day === d }"
+                        @click="day = d"
+                      >
+                        <span class="chip-top">{{ relativeDay(d) }}</span>
+                        <strong>{{ dayLabel(d) }}</strong>
+                      </button>
+                    </div>
+                    <div class="slot-list">
+                      <button
+                        v-for="slot in slotOptions"
+                        :key="slot.key"
+                        type="button"
+                        class="slot-card"
+                        :class="{ started: isSlotStarted(day, slot.key) }"
+                        :disabled="busy"
+                        @click="submitSlot(day, slot.key)"
+                      >
+                        <div>
+                          <strong>{{ slotLabel(slot.key) }}</strong>
+                          <small class="tabular">{{ slot.range }} IST</small>
+                        </div>
+                        <span v-if="isSlotStarted(day, slot.key)" class="slot-flag">{{ t.started }}</span>
+                        <span v-else class="slot-go">{{ t.select }} →</span>
+                      </button>
+                    </div>
+                    <p class="panel-foot">{{ t.noExactTime }}</p>
+                  </div>
+
+                  <form
+                    v-if="activePanel === 'address'"
+                    class="panel-body addr-form"
+                    @submit.prevent="submitAddress"
+                    novalidate
+                  >
+                    <div class="panel-header">
+                      <strong>{{ t.addressFormTitle }}</strong>
+                      <button type="button" class="icon-btn" aria-label="Close" @click="activePanel = ''">
+                        <icon name="x" size="16"></icon>
+                      </button>
+                    </div>
+                    <p class="panel-note">{{ t.addressFormNote }}</p>
+                    <label class="field">
+                      <span>{{ t.fieldLine1 }} <em>*</em></span>
+                      <input
+                        id="addr-line1"
+                        v-model="addr.line1"
+                        maxlength="160"
+                        :placeholder="t.phLine1"
+                        autocomplete="street-address"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>{{ t.fieldLandmark }} <em>*</em></span>
+                      <input
+                        id="addr-landmark"
+                        v-model="addr.landmark"
+                        maxlength="100"
+                        :placeholder="t.phLandmark"
+                      />
+                    </label>
+                    <div class="field-row">
+                      <label class="field">
+                        <span>{{ t.fieldCity }} <em>*</em></span>
+                        <input
+                          id="addr-city"
+                          v-model="addr.city"
+                          maxlength="60"
+                          :placeholder="t.phCity"
+                          autocomplete="address-level2"
+                        />
+                      </label>
+                      <label class="field">
+                        <span>{{ t.fieldPin }} <em>*</em></span>
+                        <input
+                          id="addr-pincode"
+                          v-model="addr.pincode"
+                          inputmode="numeric"
+                          maxlength="6"
+                          placeholder="400013"
+                          autocomplete="postal-code"
+                          @input="addr.pincode = addr.pincode.replace(/\D/g, '').slice(0, 6)"
+                        />
+                      </label>
+                    </div>
+                    <p v-if="addrError" class="field-error" role="alert">{{ addrError }}</p>
+                    <button type="submit" class="panel-submit" :disabled="busy">
+                      {{ t.reviewAddress }}
+                    </button>
+                  </form>
+
+                  <div v-if="activePanel === 'prepaid'" class="panel-body">
+                    <div class="panel-header">
+                      <strong>{{ t.prepaidTitle }}</strong>
+                      <button type="button" class="icon-btn" aria-label="Close" @click="activePanel = ''">
+                        <icon name="x" size="16"></icon>
+                      </button>
+                    </div>
+                    <p class="panel-note">{{ t.prepaidExplain }}</p>
+                    <button
+                      type="button"
+                      class="panel-submit"
+                      :disabled="busy"
+                      @click="submitIntent('Switch to prepaid')"
+                    >
+                      {{ t.requestPrepaid }}
+                    </button>
+                  </div>
+
+                  <div v-if="activePanel === 'return'" class="panel-body">
+                    <div class="panel-header">
+                      <strong>{{ t.returnTitle }}</strong>
+                      <button type="button" class="icon-btn" aria-label="Close" @click="activePanel = ''">
+                        <icon name="x" size="16"></icon>
+                      </button>
+                    </div>
+                    <p class="panel-note">{{ chat.booking ? t.returnAfterBooking : t.returnExplain }}</p>
+                    <button
+                      type="button"
+                      class="panel-submit warn-btn"
+                      :disabled="busy"
+                      @click="submitIntent('Return it')"
+                    >
+                      {{ t.requestReturn }}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="human-link"
+                    :disabled="busy"
+                    @click="submitIntent('operator')"
+                  >
+                    <icon name="user" size="15"></icon>
+                    <span>{{ t.talkToTeam }}</span>
+                  </button>
+                </section>
+
+                <!-- Policy & Opt-out Card -->
+                <div class="guest-policy">
+                  <p>{{ t.policyNote }}</p>
+                  <template v-if="!stopped">
+                    <button
+                      v-if="!confirmStop"
+                      type="button"
+                      class="link stop"
+                      title="Stop further messages for this contact, including reminders"
+                      :disabled="busy"
+                      @click="confirmStop = true"
+                    >
+                      STOP · {{ t.optOut }}
+                    </button>
+                    <div v-else class="stop-confirm">
+                      <span>{{ t.stopPrompt }}</span>
+                      <div class="stop-actions">
+                        <button
+                          type="button"
+                          class="stop-yes"
+                          :disabled="busy"
+                          @click="confirmOptOut"
+                        >
+                          {{ t.confirmStopBtn }}
+                        </button>
+                        <button
+                          type="button"
+                          class="outline stop-cancel"
+                          @click="confirmStop = false"
+                        >
+                          {{ t.cancel }}
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </aside>
+
+              <!-- Chat Column -->
+              <section class="card chat guest-chat">
+                <div class="contact">
+                  <div class="avatar"><icon name="box" size="22"></icon></div>
+                  <div class="contact-copy">
+                    <h2>{{ human ? t.deliveryTeam : t.assistant }}</h2>
+                    <small>{{
+                      human ? t.staffAssist : t.privateChat
+                    }}</small>
+                  </div>
+                  <span class="pill">{{ status }}</span>
+                </div>
+
+                <!-- Lifecycle Banners -->
+                <div v-if="chat.state === 'processing'" class="status-banner processing" role="status">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>{{ t.verifyingMsg }}</span>
+                </div>
+                <div v-else-if="human && !stopped" class="status-banner team" role="status">
+                  <icon name="user" size="16"></icon>
+                  <span>{{ t.teamBanner }}</span>
+                </div>
+                <div v-else-if="stopped" class="status-banner stopped" role="status">
+                  <icon name="shield" size="16"></icon>
+                  <span>{{ t.stoppedBanner }}</span>
+                </div>
+
+                <div class="feed" ref="feed" aria-live="polite">
+                  <div class="day">{{ t.shipmentChat }}</div>
+                  <div class="package">
+                    <icon name="box" size="15"></icon>{{ chat.brand || "Order" }} ·
+                    {{ chat.awb }}
+                  </div>
+                  <div
+                    v-for="(m, i) in messages"
+                    :key="i"
+                    class="bubble"
+                    :class="m.actor"
+                  >
+                    <small v-if="m.actor === 'ops'" class="actor-label">{{ t.deliveryTeam }}</small>
+                    <template v-if="splitPaymentMessage(m)">
+                      {{ splitPaymentMessage(m).before
+                      }}<a
+                        class="inline-pay-link"
+                        :href="splitPaymentMessage(m).url"
+                        target="_blank"
+                        rel="noreferrer"
+                        >{{ t.openPayLink }}</a
+                      >{{ splitPaymentMessage(m).after }}
+                    </template>
+                    <template v-else>{{ m.description }}</template>
+                    <span
+                      >{{ time(m.occurred_at)
+                      }}<icon
+                        v-if="m.actor === 'customer'"
+                        name="tick"
+                        size="13"
+                      ></icon
+                    ></span>
+                  </div>
+                  <div v-if="busy" class="bubble typing">…</div>
+                  <div v-if="stopped" class="day">{{ t.messagingStopped }}</div>
+                  <div v-if="human" class="day">{{ t.transferred }}</div>
+                </div>
+
+                <!-- Confirmation Read-Back Card (Before Writing to TMS) -->
+                <div
+                  v-if="showProposalCard"
+                  class="proposal-card"
+                  role="region"
+                  aria-label="Confirm your request"
+                >
+                  <div class="proposal-head">
+                    <span class="proposal-icon" :class="chat.proposed_action">
+                      <icon :name="proposalIcon" size="17"></icon>
+                    </span>
+                    <div>
+                      <strong>{{ proposalTitle }}</strong>
+                      <small>{{ t.confirmBeforeSave }}</small>
+                    </div>
+                  </div>
+                  <dl v-if="proposalFields.length" class="proposal-fields">
+                    <div v-for="item in proposalFields" :key="item.label">
+                      <dt>{{ item.label }}</dt>
+                      <dd class="tabular">{{ item.value }}</dd>
+                    </div>
+                  </dl>
+                  <p v-if="chat.proposed_action === 'prepaid'" class="proposal-note">
+                    {{ t.prepaidCaveat }}
+                  </p>
+                  <p v-if="chat.proposed_action === 'rto'" class="proposal-note">
+                    {{ t.rtoConfirmHint }}
+                  </p>
+                  <div class="proposal-actions">
+                    <button
+                      type="button"
+                      class="confirm-btn"
+                      :disabled="busy"
+                      @click="send(labels[5])"
+                    >
+                      <icon name="tick" size="16"></icon>{{ labels[3] }}
+                    </button>
+                    <button
+                      type="button"
+                      class="outline change-btn"
+                      :disabled="busy"
+                      @click="editProposal"
+                    >
+                      {{
+                        chat.proposed_action === "reattempt"
+                          ? labels[4]
+                          : t.editDetails
+                      }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Composer -->
+                <div class="compose">
+                  <!-- Compact Mobile Quick-Action Bar (shown when no proposal card) -->
+                  <div
+                    v-if="canAct && !showProposalCard"
+                    class="quick guest-quick"
+                  >
+                    <button
+                      v-if="canDo('reattempt')"
+                      type="button"
+                      :class="{ active: activePanel === 'reschedule' }"
+                      :disabled="busy"
+                      @click="openMobilePanel('reschedule')"
+                    >
+                      <icon name="calendar" size="14"></icon>{{ chat.booking ? t.changeSlot : t.reschedule }}
+                    </button>
+                    <button
+                      v-if="canDo('address')"
+                      type="button"
+                      :class="{ active: activePanel === 'address' }"
+                      :disabled="busy"
+                      @click="openMobilePanel('address')"
+                    >
+                      <icon name="pin" size="14"></icon>{{ t.updateAddress }}
+                    </button>
+                    <button
+                      v-if="canDo('prepaid') && chat.outcome !== 'prepaid'"
+                      type="button"
+                      :class="{ active: activePanel === 'prepaid' }"
+                      :disabled="busy"
+                      @click="openMobilePanel('prepaid')"
+                    >
+                      <icon name="card" size="14"></icon>{{ t.payOnline }}
+                    </button>
+                    <button
+                      v-if="canDo('rto')"
+                      type="button"
+                      :class="{ active: activePanel === 'return' }"
+                      :disabled="busy"
+                      @click="openMobilePanel('return')"
+                    >
+                      <icon name="returnBox" size="14"></icon>{{ t.returnOrder }}
+                    </button>
+                  </div>
+
+                  <form
+                    class="send"
+                    @submit.prevent="send(text)"
+                  >
+                    <input
+                      maxlength="1000"
+                      aria-label="Customer message"
+                      v-model="text"
+                      ref="msgInput"
+                      :disabled="busy || stopped || chat.state === 'closed'"
+                      :placeholder="
+                        stopped
+                          ? t.messagingStopped
+                          : chat.state === 'closed'
+                            ? t.chatClosed
+                            : t.typePlaceholder
+                      "
+                    />
+                    <button
+                      aria-label="Send message"
+                      :disabled="busy || !text.trim() || stopped || chat.state === 'closed'"
+                    >
+                      <icon name="send" size="18"></icon>
+                    </button>
+                  </form>
+                </div>
+              </section>
+            </div>
+            <footer class="guest-footer">
+              {{ t.footerNote }}
+            </footer>
+          </template>
+
+          <!-- Staff Case Review View -->
+          <template v-if="staff && chat">
+            <div class="tools manage">
               <button
                 v-if="ops && !human && !stopped && chat.state !== 'closed'"
                 @click="takeover"
@@ -314,239 +956,175 @@
               >
                 Take over
               </button>
-              <button class="outline" v-if="!invite && !stopped && chat.state !== 'closed'"
-                      :disabled="busy" @click="makeInvite">
+              <button
+                class="outline"
+                v-if="!invite && !stopped && chat.state !== 'closed'"
+                :disabled="busy"
+                @click="makeInvite"
+              >
                 Create customer link
               </button>
               <input
                 v-if="invite && !stopped && chat.state !== 'closed'"
                 readonly
-                ref="linkField" aria-label="Private customer link"
+                ref="linkField"
+                aria-label="Private customer link"
                 :value="invite"
                 @focus="$event.target.select()"
               />
-              <button class="outline" v-if="invite && !stopped && chat.state !== 'closed'"
-                      @click="copyInvite">{{ copied ? 'Copied' : 'Copy link' }}</button>
-              <small v-if="invite">Private customer link · Test in a private window</small>
+              <button
+                class="outline"
+                v-if="invite && !stopped && chat.state !== 'closed'"
+                @click="copyInvite"
+              >
+                {{ copied ? "Copied" : "Copy link" }}
+              </button>
+              <small v-if="invite" class="invite-hint"
+                >Private link · Open in an incognito window</small
+              >
             </div>
             <p v-if="drop" class="notice">
               Lost-response test · The simulator saves your booking and drops
               the reply. The backend then checks the shipment.
             </p>
-            <div class="grid" :class="{ guest }">
-              <section class="card chat">
+            <div class="grid">
+              <section class="card chat ops-chat">
                 <div class="contact">
-                  <div class="avatar"><icon name="box" size="25"></icon></div>
-                  <div>
-                    <h2>
-                      {{
-                        ops
-                          ? "Staff view"
-                          : human
-                            ? "Delivery team"
-                            : "Delivery assistant"
-                      }}
-                    </h2>
-                    <small>{{
-                      ops
-                        ? "Private details masked"
-                        : human
-                          ? "Staff assistance"
-                          : "Customer chat"
-                    }}<template v-if="done && human && !stopped"> · {{ outcomeLabel }}</template></small>
+                  <div class="avatar"><icon name="box" size="22"></icon></div>
+                  <div class="contact-copy">
+                    <h2>Staff view</h2>
+                    <small>Private details masked<template v-if="done && human && !stopped"> · {{ outcomeLabel }}</template></small>
                   </div>
                   <span class="pill">{{ status }}</span>
                 </div>
-                <label v-if="!ops && !human && !stopped && chat.state !== 'closed'"
-                       class="reply-choice">
-                  <span>Reply language</span>
-                  <select aria-label="Reply language"
-                          :value="chat.reply_language || 'auto'"
-                          :disabled="busy"
-                          @change="chooseLanguage($event.target)">
-                    <option value="auto">Auto · {{ {en: 'English', hi: 'हिन्दी', ta: 'தமிழ்', hinglish: 'Hinglish'}[chat.language] }}</option>
-                    <option value="en">English</option>
-                    <option value="hi">हिन्दी</option>
-                    <option value="hinglish">Hinglish</option>
-                    <option value="ta">தமிழ்</option>
-                  </select>
-                </label>
+
+                <div v-if="chat.state === 'processing'" class="status-banner processing" role="status">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>Checking with TMS… Wait for verification before taking over.</span>
+                </div>
+                <div v-else-if="human && !stopped" class="status-banner team" role="status">
+                  <icon name="user" size="16"></icon>
+                  <span>Human takeover active — automated replies are paused.</span>
+                </div>
+                <div v-else-if="stopped" class="status-banner stopped" role="status">
+                  <icon name="shield" size="16"></icon>
+                  <span>Customer opted out — replies and reminders are suppressed.</span>
+                </div>
+
                 <div class="feed" ref="feed" aria-live="polite">
-                  <template v-if="chat">
-                    <div class="day">Shipment chat</div>
-                    <div class="package">
-                      <icon name="box" size="17"></icon>{{ chat.brand }} ·
-                      {{ chat.awb }}
-                    </div>
-                    <div
-                      v-for="(m, i) in messages"
-                      :key="i"
-                      class="bubble"
-                      :class="m.actor"
-                    >
-                      <template
-                        v-if="
-                          m.actor === 'ai' &&
-                          chat.outcome === 'prepaid' &&
-                          m.description.includes('https://')
-                        "
-                        >{{ m.description.split("https://")[0]
-                        }}<a
-                          :href="
-                            'https://' + m.description.split('https://')[1]
-                          "
-                          target="_blank"
-                          rel="noreferrer"
-                          >Payment link</a
-                        ></template
-                      ><template v-else>{{ m.description }}</template>
-                      <span
-                        >{{ time(m.occurred_at)
-                        }}<icon
-                          v-if="m.actor === 'customer'"
-                          name="tick"
-                          size="13"
-                        ></icon
-                      ></span>
-                    </div>
-                  </template>
-                  <p v-else>
-                    {{
-                      config?.live
-                        ? "Enter an AWB above to start a conversation."
-                        : "Opening shipment…"
-                    }}
-                  </p>
-                  <div v-if="busy && chat" class="bubble">Checking…</div>
+                  <div class="day">Shipment chat</div>
+                  <div class="package">
+                    <icon name="box" size="15"></icon>{{ chat.brand }} ·
+                    {{ chat.awb }}
+                  </div>
+                  <div
+                    v-for="(m, i) in messages"
+                    :key="i"
+                    class="bubble"
+                    :class="m.actor"
+                  >
+                    <small v-if="m.actor === 'ops'" class="actor-label">Staff</small>
+                    <template v-if="splitPaymentMessage(m)">
+                      {{ splitPaymentMessage(m).before
+                      }}<a
+                        :href="splitPaymentMessage(m).url"
+                        target="_blank"
+                        rel="noreferrer"
+                        >Payment link</a
+                      >{{ splitPaymentMessage(m).after }}
+                    </template>
+                    <template v-else>{{ m.description }}</template>
+                    <span
+                      >{{ time(m.occurred_at)
+                      }}<icon
+                        v-if="m.actor === 'customer'"
+                        name="tick"
+                        size="13"
+                      ></icon
+                    ></span>
+                  </div>
+                  <div v-if="busy && chat" class="bubble typing">…</div>
                   <div v-if="stopped" class="day">Messaging stopped</div>
                   <div v-if="human" class="day">
                     Transferred to the operations team
                   </div>
                 </div>
                 <div class="compose">
-                  <div
-                    v-if="
-                      !ops &&
-                      !human &&
-                      !stopped &&
-                      chat.state !== 'closed' &&
-                      chat.state !== 'processing'
-                    "
-                    class="quick"
+                  <small
+                    v-if="ops && !human && !stopped && chat.state !== 'closed'"
+                    class="compose-note"
+                    >Take over to reply as staff. Bot replies remain active until you take over.</small
                   >
-                    <button
-                      v-if="done"
-                      :disabled="busy"
-                      @click="send(labels[5])"
-                    >
-                      {{ labels[6] }}
-                    </button>
-                    <template v-else-if="chat.proposal_id && !choosing">
-                      <button :disabled="busy" @click="send(labels[5])">
-                        {{ labels[3] }}
-                      </button>
-                      <button :disabled="busy" @click="choosing = true">
-                        {{
-                          chat.proposed_action === "reattempt"
-                            ? labels[4]
-                            : "Edit reply"
-                        }}
-                      </button>
-                    </template>
-                    <template
-                      v-else-if="
-                        chat.requested_day || ![
-                          'ADDRESS_ISSUE',
-                          'COD_NOT_READY',
-                          'CUSTOMER_REFUSED',
-                        ].includes(chat.reason_code)
-                      "
-                    >
-                      <select v-model="day" aria-label="Delivery date">
-                        <option v-for="d in config.days" :key="d" :value="d">
-                          {{ dayLabel(d) }}
-                        </option>
-                      </select>
+                  <template v-if="ops && human && !stopped && chat.state !== 'closed'">
+                    <div class="ops-reply-meta">
+                      <span>Delivery updates only · no offers, links or contact numbers</span>
+                      <span class="tabular">{{ text.length }}/500</span>
+                    </div>
+                    <form class="send" @submit.prevent="send(text)">
+                      <input
+                        maxlength="500"
+                        aria-label="Staff reply"
+                        v-model="text"
+                        :disabled="busy || !chat || stopped"
+                        placeholder="Reply as staff…"
+                      />
                       <button
-                        v-for="(s, i) in labels.slice(0, 3)"
-                        :disabled="busy"
-                        :key="s"
-                        @click="send(day + ' ' + s.toLowerCase())"
+                        aria-label="Send message"
+                        :disabled="busy || !chat || !text.trim() || stopped"
                       >
-                        {{ s }}
+                        <icon name="send" size="18"></icon>
                       </button>
-                    </template>
-                  </div>
-                  <small v-if="ops && !human && !stopped && chat.state !== 'closed'"
-                    >Take over to reply as staff.</small
-                  >
-                  <form
-                    v-if="guest || (ops && human && !stopped && chat.state !== 'closed')"
-                    class="send"
-                    @submit.prevent="send(text)"
-                  >
-                    <input
-                      maxlength="1000"
-                      :aria-label="ops ? 'Staff reply' : 'Customer message'"
-                      v-model="text"
-                      :disabled="busy || !chat || stopped"
-                      :placeholder="
-                        stopped
-                          ? 'Messaging stopped'
-                          : ops
-                            ? 'Reply as staff…'
-                            : 'Type your message…'
-                      "
-                    />
-                    <button
-                      aria-label="Send message"
-                      :disabled="busy || !chat || !text.trim() || stopped"
-                    >
-                      <icon name="send"></icon>
-                    </button>
-                  </form>
-                  <button
-                    v-if="guest && !stopped"
-                    title="Stop further messages for this contact, including reminders"
-                    class="link stop"
-                    :disabled="busy"
-                    @click="send('STOP')"
-                  >
-                    STOP · Opt out
-                  </button>
+                    </form>
+                  </template>
                 </div>
               </section>
-              <aside v-if="!guest">
+              <aside class="ops-side">
                 <section class="card details">
                   <div class="title">
                     <icon name="box"></icon>
                     <h2>Shipment details</h2>
+                    <span class="state-badge" :class="statusTone">{{ status }}</span>
                   </div>
                   <dl>
                     <dt>AWB</dt>
-                    <dd>{{ chat?.awb || "—" }}</dd>
+                    <dd class="tabular">{{ chat?.awb || "—" }}</dd>
                     <dt>Brand</dt>
                     <dd>{{ chat?.brand || "—" }}</dd>
                     <dt>Failure</dt>
+                    <dd>{{ opsReasonLabel(chat?.reason_code) }}</dd>
+                    <dt>Last attempt</dt>
+                    <dd class="tabular">{{ chat?.attempted_at ? fullTime(chat.attempted_at) : "—" }}</dd>
+                    <dt>{{ chat?.state === "resolved" ? "Resolved in" : "Time open" }}</dt>
                     <dd>
-                      {{
-                        chat?.reason_code?.toLowerCase().replaceAll("_", " ") ||
-                        "—"
-                      }}
+                      <span class="age-pill tabular" :class="ageTone(chat)">
+                        {{ caseAge(chat) }}
+                      </span>
+                    </dd>
+                    <dt>Language</dt>
+                    <dd>
+                      {{ langNames[chat?.language] || chat?.language || "—" }}
+                      <small v-if="chat?.reply_language && chat.reply_language !== 'auto'" class="meta-sub">Pinned</small>
+                    </dd>
+                    <dt>Owner</dt>
+                    <dd>
+                      <span class="owner-tag" :class="{ human: chat?.handled_by === 'human' }">
+                        {{ chat?.handled_by === "human" ? "Human" : "Bot" }}
+                      </span>
                     </dd>
                     <dt>Re-attempt</dt>
-                    <dd :class="{ ok: chat?.booking }">
-                      {{
-                        chat?.booking
-                          ? dayLabel(chat.booking.day) +
-                            " · " +
-                            chat.booking.slot
-                          : chat?.state === "processing"
-                            ? "Checking"
-                            : "Unscheduled"
-                      }}
+                    <dd :class="{ ok: chat?.booking }" class="tabular">
+                      <template v-if="chat?.booking">
+                        {{ dayLabel(chat.booking.day) }} · {{ chat.booking.slot }}
+                        <span class="meta-sub">{{ slotRange(chat.booking.slot) }} IST</span>
+                      </template>
+                      <template v-else-if="chat?.state === 'processing'">Checking</template>
+                      <template v-else>Unscheduled</template>
                     </dd>
                   </dl>
+                  <p class="privacy-footnote">
+                    <icon name="lock" size="13"></icon>
+                    <span>Address text, contact details and URLs are masked in staff view.</span>
+                  </p>
                 </section>
                 <section class="card log" ref="log">
                   <div class="title">
@@ -557,9 +1135,8 @@
                   <ol>
                     <li v-for="(e, i) in events" :key="i" :class="e.icon">
                       <b><icon :name="e.icon" size="15"></icon></b>
-                      <span>{{ e.label }}</span><time>{{
-                        time(e.occurred_at)
-                      }}</time>
+                      <span>{{ e.label }}</span
+                      ><time class="tabular">{{ time(e.occurred_at) }}</time>
                     </li>
                   </ol>
                   <p v-if="!events.length">
@@ -572,8 +1149,8 @@
               All times in IST · Scheduling a re-attempt does not confirm
               delivery.
             </footer>
-          </template></template
-        >
+          </template>
+        </template>
       </main>
     </div>
     <script defer src="/static/app.js"></script>
