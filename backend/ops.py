@@ -3,6 +3,7 @@
 import os
 import re
 from decimal import Decimal, ROUND_HALF_UP
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -24,6 +25,16 @@ class Reply(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+LangCode = Literal["en", "hi", "hinglish", "ta"]
+ActionCode = Literal["reattempt", "address", "prepaid", "rto"]
+
+
+class BrandConfigPayload(BaseModel):
+    tone: Literal["polite", "friendly", "formal"] = "polite"
+    languages: list[LangCode] = Field(min_length=1, max_length=4)
+    allowed_actions: list[ActionCode] = Field(max_length=4)
+
+
 def install(app, database, tenant_for_web, history, ticket):
     @app.get("/api/ops")
     def cases():
@@ -39,19 +50,88 @@ def install(app, database, tenant_for_web, history, ticket):
             ).fetchall()
             metrics = cur.execute(
                 """SELECT count(*) FILTER(WHERE EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND sender IN ('ops','ai'))) contacted,
-                 count(*) FILTER(WHERE c.state='resolved') resolved,count(distinct c.awb) eligible,
+                 count(*) FILTER(WHERE c.state='resolved') resolved,
+                 count(*) FILTER(WHERE c.state='resolved' AND c.outcome='reattempt') reattempt,
+                 count(*) FILTER(WHERE c.state='resolved' AND c.outcome='address') address,
+                 count(*) FILTER(WHERE c.state='resolved' AND c.outcome='prepaid') prepaid,
+                 count(*) FILTER(WHERE c.state='resolved' AND c.outcome='rto') rto,
+                 count(*) FILTER(WHERE c.handled_by='human') human,
+                 count(*) FILTER(WHERE c.state='opted_out' OR EXISTS(SELECT 1 FROM ndr_events n2 JOIN opt_outs o ON o.tenant_id=n2.tenant_id AND o.phone_hash=n2.phone_hash WHERE n2.tenant_id=c.tenant_id AND n2.ndr_id=c.ndr_id)) opted_out,
+                 count(distinct c.awb) eligible,
+                 count(distinct c.awb) FILTER(WHERE c.state='resolved' AND c.outcome IN ('reattempt','address','prepaid')) actioned,
                  count(distinct r.awb) rescued,round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.attempted_at)/60))::numeric,1) AS minutes
                  FROM conversation_context c LEFT JOIN rescued_shipments r USING(tenant_id,awb)
                  WHERE c.tenant_id=%s""",
                 (tenant,),
             ).fetchone()
+            ai = cur.execute(
+                """SELECT count(*) AS ai_calls,
+                   coalesce(sum((details->>'input_tokens')::bigint + (details->>'output_tokens')::bigint), 0) AS ai_tokens,
+                   round(coalesce(sum((details->>'cost_inr')::numeric), 0), 4) AS ai_cost_inr
+                   FROM timeline_events WHERE tenant_id=%s AND event_type='llm_usage'""",
+                (tenant,),
+            ).fetchone()
+            metrics["ai_calls"] = int(ai["ai_calls"])
+            metrics["ai_tokens"] = int(ai["ai_tokens"])
+            metrics["ai_cost_inr"] = float(ai["ai_cost_inr"])
             metrics["rate"] = (
                 round(100 * metrics["rescued"] / metrics["eligible"], 1)
                 if metrics["rescued"]
                 else None
             )
+            metrics["action_rate"] = (
+                round(100 * metrics["actioned"] / metrics["eligible"], 1)
+                if metrics["eligible"]
+                else None
+            )
             metrics["cost_per_rescue_inr"] = cost_per_rescue(metrics["rescued"])
             return {"cases": rows, "metrics": metrics}
+
+    @app.get("/api/ops/brands")
+    def list_brands():
+        with database() as db, db.cursor(row_factory=dict_row) as cur:
+            tenant = tenant_for_web()
+            configured = cur.execute(
+                """SELECT brand,tone,languages,allowed_actions FROM brand_config
+                   WHERE tenant_id=%s ORDER BY brand""",
+                (tenant,),
+            ).fetchall()
+            seen = cur.execute(
+                """SELECT DISTINCT brand FROM ndr_events
+                   WHERE tenant_id=%s AND brand IS NOT NULL AND btrim(brand) <> ''
+                   ORDER BY brand""",
+                (tenant,),
+            ).fetchall()
+            known = {row["brand"] for row in configured}
+            return {
+                "brands": configured,
+                "discovered": [row["brand"] for row in seen if row["brand"] not in known],
+            }
+
+    @app.put("/api/ops/brands/{brand}")
+    def save_brand(brand: str, data: BrandConfigPayload):
+        name = brand.strip()
+        if not name or len(name) > 80:
+            raise HTTPException(422, "Enter a valid brand name (1–80 characters).")
+        languages = list(dict.fromkeys(data.languages))
+        actions = list(dict.fromkeys(data.allowed_actions))
+        with database() as db, db.transaction():
+            tenant = tenant_for_web()
+            if not db.execute("SELECT 1 FROM tenants WHERE tenant_id=%s", (tenant,)).fetchone():
+                raise HTTPException(409, "Open at least one case before configuring brands.")
+            db.execute(
+                """INSERT INTO brand_config(tenant_id,brand,tone,languages,allowed_actions)
+                   VALUES (%s,%s,%s,%s,%s)
+                   ON CONFLICT (tenant_id,brand) DO UPDATE
+                   SET tone=excluded.tone,languages=excluded.languages,allowed_actions=excluded.allowed_actions""",
+                (tenant, name, data.tone, languages, actions),
+            )
+            return {
+                "brand": name,
+                "tone": data.tone,
+                "languages": languages,
+                "allowed_actions": actions,
+            }
 
     @app.get("/api/ops/{chat}")
     def case(chat: UUID):

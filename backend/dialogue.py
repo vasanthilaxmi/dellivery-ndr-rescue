@@ -240,7 +240,12 @@ def intent(text):
         return "close_politely"
     if re.search(r"(?:கேன்சல்|கேன்செல்|ரத்து|திருப்பி|\bcancel\b).*(?:வேண்டாம்|பண்ணாத|செய்யாத|அனுப்பாத)", s):
         return "redirect"
-    if re.search(r"refund|discount|free delivery|cashback|छूट|रिफंड|தள்ளுபடி|பணம் திரும்ப", s):
+    if re.search(
+        r"refund|discount|free delivery|cashback|छूट|रिफंड|தள்ளுபடி|பணம் திரும்ப|"
+        r"\b(?:rupaye|rupees?|rs\.?|price|amount|bill)\s+(?:kam|less|off)\b|"
+        r"\b(?:kam\s+(?:karo|kardo|kar\s+do|karna)|lower\s+(?:the\s+)?price|price\s+(?:cut|drop)|waive)\b",
+        s,
+    ):
         return "no_promise"
     if re.search(r"\b(human|operator|talk to someone|staff|speak to an agent)\b|इंसान|ஊழியர்", s):
         return "review"

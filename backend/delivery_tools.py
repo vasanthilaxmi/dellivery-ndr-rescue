@@ -32,6 +32,24 @@ def pin_query(text):
     return ""
 
 
+def coverage_question(text):
+    """Only standalone coverage questions. Leave addresses and mixed requests to the chat."""
+    pin = address.pin(text)
+    if not re.fullmatch(r"[0-9]{6}", pin):
+        return ""
+    question = " ".join(text.lower().split()).rstrip("?.! ").replace(pin, "#")
+    area = r"(?:(?:pin(?: ?code)?|postal code) ?)?#"
+    if re.fullmatch(
+        rf"(?:(?:do|can|will) you (?:deliver|serve)(?: to| in| at)? {area}"
+        rf"|is {area} (?:serviceable|covered)"
+        rf"|is delivery (?:available|possible) (?:at|to|for|in) {area}"
+        rf"|check (?:delivery )?(?:coverage|serviceability)(?: for| at| in)? {area}"
+        r"|check pin(?: ?code)? #)", question,
+    ):
+        return pin
+    return ""
+
+
 def other_shipment(text):
     return bool(re.search(
         r"\b(?:awb|waybill|tracking\s*(?:id|number)|(?:another|other|someone else.s)\s+(?:order|shipment|parcel))\b",

@@ -680,3 +680,95 @@ nav, main {
     padding-inline: max(24px, (100% - 1080px) / 2);
   }
 }
+
+.breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+.breakdown span {
+  font-size: 12px;
+  color: var(--sub);
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 5px 11px;
+}
+.breakdown strong {
+  color: var(--ink);
+  margin-left: 4px;
+}
+.brand-panel {
+  padding: 20px;
+  margin-bottom: 18px;
+}
+.brand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.brand-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.brand-chip {
+  background: #f5faf9;
+  border: 1px solid #b9dcd2;
+  color: var(--jade);
+  font-size: 12px;
+  padding: 6px 11px;
+  border-radius: 20px;
+}
+.brand-form {
+  display: grid;
+  gap: 12px;
+}
+.brand-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+.brand-row label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.check-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  font-size: 13px;
+}
+.check-group > span {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 600;
+}
+.check-group label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.check-group input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+}
+.saved-note {
+  font-size: 13px;
+  color: var(--jade);
+  font-weight: 600;
+}
+.rescue-cost button.link {
+  margin-left: auto;
+  font-size: 13px;
+}

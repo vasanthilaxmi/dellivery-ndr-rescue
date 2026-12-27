@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dellivery · NDR Rescue</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23046b59'/%3E%3Cpath d='M8 12l8-5 8 5v8l-8 5-8-5zM8 12l8 5 8-5M16 17v8' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
@@ -140,7 +141,77 @@
               <span>Cost per rescue
                 <strong>{{ metrics.cost_per_rescue_inr == null ? 'Pending' : '₹' + metrics.cost_per_rescue_inr.toFixed(2) }}</strong>
               </span>
+              <span>AI calls <strong>{{ metrics.ai_calls ?? 0 }}</strong></span>
+              <span v-if="metrics.ai_calls">AI cost <strong>₹{{ (metrics.ai_cost_inr ?? 0).toFixed(4) }}</strong></span>
+              <button class="link" type="button" @click="toggleBrands">
+                {{ showBrands ? "Hide brand policies" : "Brand policies" }}
+              </button>
             </p>
+            <div class="breakdown">
+              <span>Actioned<strong>{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
+              <span>Re-attempt<strong>{{ metrics.reattempt ?? 0 }}</strong></span>
+              <span>Address<strong>{{ metrics.address ?? 0 }}</strong></span>
+              <span>Prepaid<strong>{{ metrics.prepaid ?? 0 }}</strong></span>
+              <span>RTO<strong>{{ metrics.rto ?? 0 }}</strong></span>
+              <span>Human<strong>{{ metrics.human ?? 0 }}</strong></span>
+              <span>Opted out<strong>{{ metrics.opted_out ?? 0 }}</strong></span>
+            </div>
+            <section v-if="showBrands" class="card brand-panel">
+              <div class="brand-head">
+                <div>
+                  <h2>Brand policies</h2>
+                  <small>Configure greeting tone, allowed languages and permitted actions per brand. STOP always overrides.</small>
+                </div>
+                <span v-if="brandSaved" class="saved-note">{{ brandSaved }}</span>
+              </div>
+              <div v-if="brands.length || discoveredBrands.length" class="brand-list">
+                <button
+                  v-for="b in brands"
+                  :key="b.brand"
+                  type="button"
+                  class="brand-chip"
+                  @click="editBrand(b)"
+                >
+                  {{ b.brand }} · {{ b.tone }}
+                </button>
+                <button
+                  v-for="name in discoveredBrands"
+                  :key="name"
+                  type="button"
+                  class="outline brand-chip"
+                  @click="editBrand({ brand: name, tone: 'polite', languages: ['en','hi','hinglish','ta'], allowed_actions: ['reattempt','address','prepaid','rto'] })"
+                >
+                  + {{ name }}
+                </button>
+              </div>
+              <form class="brand-form" @submit.prevent="saveBrand">
+                <div class="brand-row">
+                  <label>Brand name
+                    <input v-model="brandForm.brand" placeholder="e.g. Wakefit" maxlength="80" required />
+                  </label>
+                  <label>Greeting tone
+                    <select v-model="brandForm.tone">
+                      <option value="polite">Polite</option>
+                      <option value="friendly">Friendly</option>
+                      <option value="formal">Formal</option>
+                    </select>
+                  </label>
+                  <button :disabled="busy || !brandForm.languages.length">Save policy</button>
+                </div>
+                <div class="check-group">
+                  <span>Languages</span>
+                  <label v-for="l in [{k:'en',v:'English'},{k:'hi',v:'हिन्दी'},{k:'hinglish',v:'Hinglish'},{k:'ta',v:'தமிழ்'}]" :key="l.k">
+                    <input type="checkbox" :value="l.k" v-model="brandForm.languages" />{{ l.v }}
+                  </label>
+                </div>
+                <div class="check-group">
+                  <span>Allowed actions</span>
+                  <label v-for="a in [{k:'reattempt',v:'Re-attempt'},{k:'address',v:'Address update'},{k:'prepaid',v:'Prepaid link'},{k:'rto',v:'Return (RTO)'}]" :key="a.k">
+                    <input type="checkbox" :value="a.k" v-model="brandForm.allowed_actions" />{{ a.v }}
+                  </label>
+                </div>
+              </form>
+            </section>
             <section class="card queue">
               <div class="filters">
                 <h2>Cases · {{ filtered.length }}</h2>
@@ -149,8 +220,23 @@
                   placeholder="Search AWB, brand or reason"
                   aria-label="Search cases"
                 />
+                <select v-model="reasonFilter" aria-label="Failure reason filter">
+                  <option value="">All reasons</option>
+                  <option value="CUSTOMER_NOT_REACHABLE">Unreachable</option>
+                  <option value="FUTURE_DELIVERY_REQUESTED">Later delivery</option>
+                  <option value="ADDRESS_ISSUE">Address issue</option>
+                  <option value="COD_NOT_READY">Cash unavailable</option>
+                  <option value="CUSTOMER_REFUSED">Refused</option>
+                </select>
+                <select v-model="languageFilter" aria-label="Language filter">
+                  <option value="">All languages</option>
+                  <option value="en">English</option>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="hi">हिन्दी</option>
+                  <option value="ta">தமிழ்</option>
+                </select>
                 <select v-model="filter" aria-label="Case filter">
-                  <option value="">All cases</option>
+                  <option value="">All states</option>
                   <option value="open">Open</option>
                   <option value="awaiting_confirmation">
                     Awaiting confirmation
@@ -353,9 +439,7 @@
                       :disabled="busy"
                       @click="send(labels[5])"
                     >
-                      {{
-                        chat.language === "en" ? "Send “Yes” again" : labels[3]
-                      }}
+                      {{ labels[6] }}
                     </button>
                     <template v-else-if="chat.proposal_id && !choosing">
                       <button :disabled="busy" @click="send(labels[5])">

@@ -22,6 +22,36 @@ class DeliveryContext(unittest.TestCase):
                          WHERE conversation_id=%s AND status='succeeded'
                          ORDER BY completed_at""", (self.id,)).fetchall()
 
+    def test_coverage_without_model_is_read_only(self):
+        self.start("ADDRESS_ISSUE")
+        # An address case can start with the shipment city already saved.
+        sql = "SELECT address_draft FROM conversations WHERE id=%s"
+        original = self.q(sql, (self.id,)).fetchone()[0]
+        with patch.dict(os.environ, DELIVERY_AI="false"):
+            for question, expected in [
+                ("Do you deliver to 400013?", "serves this PIN"),
+                ("Is 999999 serviceable?", "does not serve"),
+                ("Is delivery available at 400013?", "serves this PIN"),
+            ]:
+                self.assertIn(expected, self.send(question)[0]["text"])
+                self.assertIsNone(self.data()["proposal_id"])
+                self.assertEqual(self.q(sql, (self.id,)).fetchone()[0], original)
+            self.send("Flat 12, Lake Road, near Test Park, Mumbai, 400013")
+            self.assertEqual(self.data()["proposed_action"], "address")
+            self.assertFalse(self.writes())
+
+    def test_coverage_preserves_booking_and_respects_stop(self):
+        self.start()
+        self.send("tomorrow morning")
+        proposal = self.data()["proposal_id"]
+        self.assertIsNotNone(proposal)
+        self.assertIn("serves this PIN", self.send("Do you serve PIN 400013?")[0]["text"])
+        self.assertEqual(self.data()["proposal_id"], proposal)
+        self.assertFalse(self.writes())
+        self.assertFalse(self.requests)
+        self.send("STOP")
+        self.assertFalse(self.send("Is 400013 serviceable?"))
+
     def test_numeric_revisions_and_sunday(self):
         with patch.object(slots, "today", return_value=date(2026,12,26)):
             self.start()

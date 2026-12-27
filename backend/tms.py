@@ -2,11 +2,33 @@
 
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from random import uniform
 from threading import Lock
 from time import monotonic, sleep
 from uuid import uuid4
 
 import httpx
+
+
+def _retry_after_seconds(header):
+    """Parse Retry-After as seconds (int/float) or HTTP-date, capped at 60s."""
+    if not header:
+        return 1.0
+    value = str(header).strip()
+    try:
+        delay = float(value)
+    except ValueError:
+        try:
+            target = parsedate_to_datetime(value)
+            if target.tzinfo is None:
+                target = target.replace(tzinfo=timezone.utc)
+            delay = (target - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if delay > 60:
+        return None
+    return max(1.0, delay)
 
 
 class TransportClient:
@@ -45,24 +67,25 @@ class TransportClient:
             sleep(max(delay, 0.01))
 
     def _send(self, method, path, **kwargs):
-        for attempt in range(3):
+        max_attempts = 4 if method == "GET" else 3
+        for attempt in range(max_attempts):
             self._limit()
             try:
                 response = self.client.request(method, path, **kwargs)
             except httpx.TransportError:
-                if method != "GET" or attempt == 2:
+                if method != "GET" or attempt == max_attempts - 1:
                     raise
-                sleep(0.3 * 2**attempt)
+                sleep(0.3 * 2**attempt + uniform(0, 0.15))
                 continue
-            if attempt == 2:
+            if attempt == max_attempts - 1:
                 return response
             if response.status_code == 429:
-                wait = response.headers.get("Retry-After", "1")
-                if not wait.isdigit() or int(wait) > 60:
+                wait = _retry_after_seconds(response.headers.get("Retry-After"))
+                if wait is None:
                     return response
-                sleep(max(1, int(wait)))
+                sleep(wait)
             elif method == "GET" and response.status_code >= 500:
-                sleep(0.3 * 2**attempt)
+                sleep(0.3 * 2**attempt + uniform(0, 0.15))
             else:
                 return response
 

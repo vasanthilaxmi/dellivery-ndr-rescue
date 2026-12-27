@@ -38,6 +38,15 @@ const eventNames = {
   reattempt_verified: ["tick", "Re-attempt verified in TMS"],
   opt_out_verified: ["tick", "Opt-out verified in TMS"],
   operator_review: ["route", "Sent for human review"],
+  retry_escalated: ["warn", "Retries exhausted · sent to staff"],
+  complaint: ["warn", "Customer complaint logged"],
+  received: ["warn", "Customer says already delivered"],
+  shipment_received: ["warn", "Already delivered · staff check needed"],
+  shipment_closed: ["warn", "Shipment already closed"],
+  redirect: ["chat", "Redirected off-topic message"],
+  close_politely: ["route", "Chat closed politely"],
+  no_promise: ["warn", "Declined refund or discount request"],
+  slot_requested_with_address: ["time", "Slot requested after address update"],
 };
 const states = {
   open: "Awaiting reply",
@@ -59,12 +68,16 @@ const dayLabel = (iso) =>
     month: "short",
     timeZone: "Asia/Kolkata",
   });
-const invitation = new URLSearchParams(location.hash.slice(1));
-const selected = invitation.get("chat"),
-  auth = invitation.get("ticket");
+const readInvitation = () => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  return { chat: params.get("chat"), ticket: params.get("ticket") };
+};
+const initialInvitation = readInvitation();
+let selected = initialInvitation.chat,
+  auth = initialInvitation.ticket;
 const labels = {
-  en: ["Morning", "Afternoon", "Evening", "Yes, confirm", "Change slot", "Yes"],
-  hi: ["सुबह", "दोपहर", "शाम", "हाँ, पुष्टि करें", "समय बदलें", "हाँ"],
+  en: ["Morning", "Afternoon", "Evening", "Yes, confirm", "Change slot", "Yes", "Send “Yes” again"],
+  hi: ["सुबह", "दोपहर", "शाम", "हाँ, पुष्टि करें", "समय बदलें", "हाँ", "फिर “हाँ” भेजें"],
   hinglish: [
     "Subah",
     "Dopahar",
@@ -72,10 +85,11 @@ const labels = {
     "Haan, confirm",
     "Time badlein",
     "Haan",
+    "Phir “Haan” bhejein",
   ],
-  ta: ["காலை", "மதியம்", "மாலை", "ஆம், உறுதி", "நேரம் மாற்று", "ஆம்"],
+  ta: ["காலை", "மதியம்", "மாலை", "ஆம், உறுதி", "நேரம் மாற்று", "ஆம்", "மீண்டும் “ஆம்” அனுப்பு"],
 };
-async function api(url, data) {
+async function api(url, data, method) {
   const res = await fetch("/api/" + url, {
     headers: {
       "Content-Type": "application/json",
@@ -83,7 +97,7 @@ async function api(url, data) {
     },
     ...(data
       ? {
-          method: "POST",
+          method: method || "POST",
 
           body: JSON.stringify(data),
         }
@@ -105,6 +119,18 @@ const app = createApp({
       metrics: {},
       search: "",
       filter: "",
+      reasonFilter: "",
+      languageFilter: "",
+      showBrands: false,
+      brands: [],
+      discoveredBrands: [],
+      brandForm: {
+        brand: "",
+        tone: "polite",
+        languages: ["en", "hi", "hinglish", "ta"],
+        allowed_actions: ["reattempt", "address", "prepaid", "rto"],
+      },
+      brandSaved: "",
       invite: "",
       copied: false,
       language: "en",
@@ -131,7 +157,11 @@ const app = createApp({
           (!this.filter ||
             (this.filter === "human"
               ? c.handled_by === "human"
-              : c.state === this.filter)) &&
+              : this.filter === "opted_out"
+                ? c.stopped || c.state === "opted_out"
+                : c.state === this.filter)) &&
+          (!this.reasonFilter || c.reason_code === this.reasonFilter) &&
+          (!this.languageFilter || c.language === this.languageFilter) &&
           [c.awb, c.brand, c.reason_code, c.language, c.outcome]
             .join(" ")
             .toLowerCase()
@@ -140,7 +170,7 @@ const app = createApp({
     },
     events() {
       return (this.chat?.timeline || [])
-        .filter((e) => e.entry_type !== "message")
+        .filter((e) => e.entry_type !== "message" && e.description !== "llm_usage")
         .map((e) => {
           const [icon, label] = eventNames[e.description] || [
             "route",
@@ -184,6 +214,11 @@ const app = createApp({
     },
   },
   async mounted() {
+    this.onHashChange = () => {
+      const next = readInvitation();
+      if (next.chat !== selected || next.ticket !== auth) location.reload();
+    };
+    window.addEventListener("hashchange", this.onHashChange);
     try {
       this.config = await api("config");
       this.day = this.config.days[0];
@@ -201,10 +236,46 @@ const app = createApp({
   },
   beforeUnmount() {
     clearInterval(this.timer);
+    window.removeEventListener("hashchange", this.onHashChange);
   },
   methods: {
     time,
     dayLabel,
+    async toggleBrands() {
+      this.showBrands = !this.showBrands;
+      this.brandSaved = "";
+      if (this.showBrands) await this.run(this.loadBrands);
+    },
+    async loadBrands() {
+      const d = await api("ops/brands");
+      this.brands = d.brands || [];
+      this.discoveredBrands = d.discovered || [];
+    },
+    editBrand(b) {
+      this.brandSaved = "";
+      this.brandForm = {
+        brand: b.brand,
+        tone: b.tone,
+        languages: [...b.languages],
+        allowed_actions: [...b.allowed_actions],
+      };
+    },
+    async saveBrand() {
+      await this.run(async () => {
+        const name = this.brandForm.brand.trim();
+        await api(
+          "ops/brands/" + encodeURIComponent(name),
+          {
+            tone: this.brandForm.tone,
+            languages: this.brandForm.languages,
+            allowed_actions: this.brandForm.allowed_actions,
+          },
+          "PUT",
+        );
+        await this.loadBrands();
+        this.brandSaved = "Saved " + name;
+      });
+    },
     async run(fn) {
       if (this.busy) return;
       this.error = "";

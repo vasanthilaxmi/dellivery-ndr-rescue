@@ -46,7 +46,7 @@ def install(app, secret, password):
         path = req.url.path
         req.state.staff = staff(req)
         if (
-            req.method == "POST"
+            req.method in ("POST", "PUT")
             and req.headers.get("content-type", "").split(";")[0].strip() != "application/json"
         ):
             return Response('{"detail":"Expected JSON."}', 415, media_type="application/json")

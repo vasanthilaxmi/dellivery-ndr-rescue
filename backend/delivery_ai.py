@@ -227,7 +227,52 @@ def functions():
     return [{"type": "function", "function": spec} for spec in specs]
 
 
-def request(messages, definitions, *, final=False):
+def _env_rate(name):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return 0.0
+    try:
+        val = float(raw)
+        return val if val >= 0 else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _record_usage(db, c, payload):
+    """Persist token counts and configured INR cost to timeline_events (no text/PII)."""
+    if db is None or not c or not isinstance(payload, dict):
+        return
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return
+    in_tok = usage.get("prompt_tokens")
+    out_tok = usage.get("completion_tokens")
+    if not isinstance(in_tok, (int, float)) or not isinstance(out_tok, (int, float)):
+        return
+    if in_tok < 0 or out_tok < 0:
+        return
+    cost = round(
+        (in_tok * _env_rate("GROQ_INPUT_INR_PER_1M")
+         + out_tok * _env_rate("GROQ_OUTPUT_INR_PER_1M")) / 1_000_000,
+        6,
+    )
+    details = {
+        "model": str(payload.get("model") or MODEL),
+        "input_tokens": int(in_tok),
+        "output_tokens": int(out_tok),
+        "cost_inr": cost,
+    }
+    try:
+        db.execute(
+            """INSERT INTO timeline_events (tenant_id,ndr_id,awb,conversation_id,event_type,actor,details)
+               VALUES (%s,%s,%s,%s,'llm_usage','ai',%s::jsonb)""",
+            (c["tenant_id"], c["ndr_id"], c["awb"], c["id"], json.dumps(details)),
+        )
+    except Exception:
+        log.warning("Could not record llm_usage event.")
+
+
+def request(messages, definitions, *, final=False, on_usage=None):
     body = {
         "model": MODEL, "reasoning_effort": "low", "include_reasoning": False,
         "max_completion_tokens": 420 if final else 650, "messages": messages,
@@ -237,7 +282,10 @@ def request(messages, definitions, *, final=False):
     with httpx.Client(timeout=5, trust_env=False) as client:
         response = client.post(URL, json=body, headers={"Authorization": "Bearer " + key})
     response.raise_for_status()
-    choice = response.json()["choices"][0]
+    payload = response.json()
+    if on_usage:
+        on_usage(payload)
+    choice = payload["choices"][0]
     if choice["finish_reason"] != ("stop" if final else "tool_calls"):
         raise ValueError("Incomplete response")
     return choice["message"]
@@ -275,7 +323,7 @@ def groq_error(response):
     return label + (f" (field: {field})" if field else "")
 
 
-def _structured(data):
+def _structured(data, *, on_usage=None):
     """One alternate Groq request, with no tool schema or forced tool selection."""
     schema = Interpretation.model_json_schema()
     # Flat strict schema, with the same six read-only routes plus validated intents.
@@ -303,7 +351,10 @@ def _structured(data):
     with httpx.Client(timeout=8, trust_env=False) as client:
         response = client.post(URL, json=body, headers={"Authorization": "Bearer " + key})
     response.raise_for_status()
-    choice = response.json()["choices"][0]
+    payload = response.json()
+    if on_usage:
+        on_usage(payload)
+    choice = payload["choices"][0]
     if choice.get("finish_reason") != "stop":
         raise ValueError("Incomplete structured response")
     route = json.loads(choice["message"]["content"])
@@ -317,14 +368,14 @@ def _structured(data):
     return Interpretation.model_validate(route), None
 
 
-def select(data, today, *, diagnostic=False):
+def select(data, today, *, diagnostic=False, on_usage=None):
     mode = os.getenv("GROQ_ROUTING", "auto").strip().lower()
     if mode == "structured":
         if diagnostic:
             print("Groq mode: structured JSON.")
-        return _structured(dict(data, calendar=tools.calendar(today)))
+        return _structured(dict(data, calendar=tools.calendar(today)), on_usage=on_usage)
     try:
-        return _native(data, today)
+        return _native(data, today, on_usage=on_usage)
     except httpx.HTTPStatusError as exc:
         reason = groq_error(exc.response)
         if (exc.response.status_code != 400 or reason.startswith((
@@ -336,15 +387,15 @@ def select(data, today, *, diagnostic=False):
         else:
             log.warning("Groq HTTP 400 on native tools (%s). Trying structured JSON once.", reason)
     # No TMS tool has been executed. Only the interpretation request is retried.
-    return _structured(dict(data, calendar=tools.calendar(today)))
+    return _structured(dict(data, calendar=tools.calendar(today)), on_usage=on_usage)
 
 
-def _native(data, today):
+def _native(data, today, *, on_usage=None):
     data = dict(data, calendar=tools.calendar(today))
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
     definitions = functions()
-    message = request(messages, definitions)
+    message = request(messages, definitions, on_usage=on_usage)
     calls = message["tool_calls"]
     if not isinstance(calls, list) or len(calls) != 1:
         raise ValueError("Expected one function")
@@ -380,7 +431,7 @@ def pause(exc):
     log.warning("Delivery AI unavailable (%s). Using local flow.", detail)
 
 
-def complete_read(tool_call, fact, lang, today, pending):
+def complete_read(tool_call, fact, lang, today, pending, *, on_usage=None):
     # Only locally verified facts are displayed. Optional model text is a follow-up
     # question, never a restatement of the result, a link, or a transaction receipt.
     text = tools.render(fact, lang, today)
@@ -391,7 +442,7 @@ def complete_read(tool_call, fact, lang, today, pending):
     messages.append({"role": "tool", "tool_call_id": messages[-1]["tool_calls"][0]["id"],
                      "content": json.dumps({"verified": text}, ensure_ascii=False)})
     try:
-        raw = request(messages, definitions, final=True)["content"]
+        raw = request(messages, definitions, final=True, on_usage=on_usage)["content"]
         extra = safe_question(raw, lang) if isinstance(raw, str) else ""
         if extra:
             text += " " + extra
@@ -510,9 +561,10 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
     if not reserve():
         trace("local | budget or cooldown")
         return local_fallback()
+    on_usage = lambda payload: _record_usage(db, c, payload)
     try:
         trace("Groq | sending filtered request")
-        result, call = select(data, today)
+        result, call = select(data, today, on_usage=on_usage)
         trace("Groq | received valid response")
     except Exception as exc:
         trace("local | model unavailable")
@@ -531,7 +583,7 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
         if (code and name != "check_pincode_serviceability") or (policy and name != "get_address_policy"):
             return local_fallback()
         fact = tools.read(name, c, state[0], api_factory, code, today)
-        return complete_read(call, fact, preferred or result.language, today, state[1])
+        return complete_read(call, fact, preferred or result.language, today, state[1], on_usage=on_usage)
     if unavailable:
         return None
     if read_only:

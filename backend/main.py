@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -161,7 +162,7 @@ def create_app(
                     if not failures:
                         raise HTTPException(404, "No open NDR found for this AWB.")
                     ndr = max(failures, key=lambda row: row["attempted_at"])
-                shipment = tms.get("/v1/shipments/" + awb).raise_for_status().json()
+                shipment = tms.get("/v1/shipments/" + quote(awb, safe="")).raise_for_status().json()
             if shipment.get("awb") != awb:
                 raise HTTPException(502, "Shipment mismatch.")
             contact = ndr["customer"]
@@ -785,6 +786,16 @@ def create_app(
                     body = (context.line(lang, "no_return") if fact == "NDR"
                             else delivery_tools.render(fact, lang, slots.today()))
                     suggestion = delivery_ai.Answer(language=lang, text=body)
+                elif code and (coverage_pin := delivery_tools.coverage_question(text)):
+                    # A coverage lookup must not create an address draft or confirm a change.
+                    lang = preferred or slots.language(text, c["language"])
+                    fact = delivery_tools.read(
+                        "check_pincode_serviceability", c, None, lambda: client(key, tenant),
+                        coverage_pin, slots.today(),
+                    )
+                    suggestion = delivery_ai.Answer(
+                        language=lang, text=delivery_tools.render(fact, lang, slots.today())
+                    )
                 elif delivery_ai.enabled() and not context.preserve_local(text, intent, request):
                     draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
                     suggestion = delivery_ai.interpret(
@@ -958,7 +969,9 @@ def create_app(
             with client(key, tenant) as api:
                 for (action,) in pending:
                     result = dispatch(db, api, tenant, action, notify=True)
-                    if result == "uncertain":
+                    for _ in range(2):
+                        if result != "uncertain":
+                            break
                         result = dispatch(db, api, tenant, action, notify=True)
             if stop or result in ("skipped", "succeeded"):
                 return []
