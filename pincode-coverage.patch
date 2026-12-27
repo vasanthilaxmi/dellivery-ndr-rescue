@@ -1,0 +1,91 @@
+diff --git a/backend/delivery_tools.py b/backend/delivery_tools.py
+index ad4aa42..523b170 100644
+--- a/backend/delivery_tools.py
++++ b/backend/delivery_tools.py
+@@ -32,6 +32,24 @@ def pin_query(text):
+     return ""
+ 
+ 
++def coverage_question(text):
++    """Only standalone coverage questions. Leave addresses and mixed requests to the chat."""
++    pin = address.pin(text)
++    if not re.fullmatch(r"[0-9]{6}", pin):
++        return ""
++    question = " ".join(text.lower().split()).rstrip("?.! ").replace(pin, "#")
++    area = r"(?:(?:pin(?: ?code)?|postal code) ?)?#"
++    if re.fullmatch(
++        rf"(?:(?:do|can|will) you (?:deliver|serve)(?: to| in| at)? {area}"
++        rf"|is {area} (?:serviceable|covered)"
++        rf"|is delivery (?:available|possible) (?:at|to|for|in) {area}"
++        rf"|check (?:delivery )?(?:coverage|serviceability)(?: for| at| in)? {area}"
++        r"|check pin(?: ?code)? #)", question,
++    ):
++        return pin
++    return ""
++
++
+ def other_shipment(text):
+     return bool(re.search(
+         r"\b(?:awb|waybill|tracking\s*(?:id|number)|(?:another|other|someone else.s)\s+(?:order|shipment|parcel))\b",
+diff --git a/backend/main.py b/backend/main.py
+index cd16a4a..e8f9c91 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -785,6 +785,16 @@ def create_app(
+                     body = (context.line(lang, "no_return") if fact == "NDR"
+                             else delivery_tools.render(fact, lang, slots.today()))
+                     suggestion = delivery_ai.Answer(language=lang, text=body)
++                elif code and (coverage_pin := delivery_tools.coverage_question(text)):
++                    # A coverage lookup must not create an address draft or confirm a change.
++                    lang = preferred or slots.language(text, c["language"])
++                    fact = delivery_tools.read(
++                        "check_pincode_serviceability", c, None, lambda: client(key, tenant),
++                        coverage_pin, slots.today(),
++                    )
++                    suggestion = delivery_ai.Answer(
++                        language=lang, text=delivery_tools.render(fact, lang, slots.today())
++                    )
+                 elif delivery_ai.enabled() and not context.preserve_local(text, intent, request):
+                     draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
+                     suggestion = delivery_ai.interpret(
+diff --git a/tests/test_delivery_context.py b/tests/test_delivery_context.py
+index 6c7477f..99c5d09 100644
+--- a/tests/test_delivery_context.py
++++ b/tests/test_delivery_context.py
+@@ -22,6 +22,36 @@ class DeliveryContext(unittest.TestCase):
+                          WHERE conversation_id=%s AND status='succeeded'
+                          ORDER BY completed_at""", (self.id,)).fetchall()
+ 
++    def test_coverage_without_model_is_read_only(self):
++        self.start("ADDRESS_ISSUE")
++        # An address case can start with the shipment city already saved.
++        sql = "SELECT address_draft FROM conversations WHERE id=%s"
++        original = self.q(sql, (self.id,)).fetchone()[0]
++        with patch.dict(os.environ, DELIVERY_AI="false"):
++            for question, expected in [
++                ("Do you deliver to 400013?", "serves this PIN"),
++                ("Is 999999 serviceable?", "does not serve"),
++                ("Is delivery available at 400013?", "serves this PIN"),
++            ]:
++                self.assertIn(expected, self.send(question)[0]["text"])
++                self.assertIsNone(self.data()["proposal_id"])
++                self.assertEqual(self.q(sql, (self.id,)).fetchone()[0], original)
++            self.send("Flat 12, Lake Road, near Test Park, Mumbai, 400013")
++            self.assertEqual(self.data()["proposed_action"], "address")
++            self.assertFalse(self.writes())
++
++    def test_coverage_preserves_booking_and_respects_stop(self):
++        self.start()
++        self.send("tomorrow morning")
++        proposal = self.data()["proposal_id"]
++        self.assertIsNotNone(proposal)
++        self.assertIn("serves this PIN", self.send("Do you serve PIN 400013?")[0]["text"])
++        self.assertEqual(self.data()["proposal_id"], proposal)
++        self.assertFalse(self.writes())
++        self.assertFalse(self.requests)
++        self.send("STOP")
++        self.assertFalse(self.send("Is 400013 serviceable?"))
++
+     def test_numeric_revisions_and_sunday(self):
+         with patch.object(slots, "today", return_value=date(2026,12,26)):
+             self.start()

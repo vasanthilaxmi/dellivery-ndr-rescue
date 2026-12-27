@@ -1,0 +1,179 @@
+diff --git a/backend/followup.py b/backend/followup.py
+index 187d0b0..e6268ca 100644
+--- a/backend/followup.py
++++ b/backend/followup.py
+@@ -161,6 +161,8 @@ def line(lang, key):
+ 
+ def clarify(c, policy, fallback=None):
+     lang = c["language"]
++    if c.get("state") == "resolved":
++        return fallback or dialogue.line(lang, "redirect")
+     if c["reason_code"] == "COD_NOT_READY":
+         if "prepaid" in policy.actions and "reattempt" in policy.actions:
+             return line(lang, "cash")
+@@ -169,7 +171,7 @@ def clarify(c, policy, fallback=None):
+         if "reattempt" in policy.actions:
+             return slots.reply(lang, 6)
+     if c["reason_code"] == "CUSTOMER_REFUSED" and "rto" in policy.actions:
+-        return dialogue.line(lang, "refused")
++        return fallback or dialogue.line(lang, "refused")
+     if c["reason_code"] == "ADDRESS_ISSUE":
+         return dialogue.line(lang, "short_text")
+     return fallback or dialogue.line(lang, "redirect")
+diff --git a/backend/main.py b/backend/main.py
+index c494690..704d87b 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -485,8 +485,8 @@ def create_app(
+                 question = delivery_ai.question(suggestion, lang)
+                 if action == "clarify":
+                     question = context.clarify(c, policy, question)
+-                elif (c["reason_code"] in ("COD_NOT_READY", "CUSTOMER_REFUSED")
+-                      and suggestion.window == "unknown" and not day):
++                elif (c["reason_code"] == "COD_NOT_READY"
++                      and suggestion.window == "unknown" and not day and not question):
+                     question = context.clarify(c, policy)
+                 elif not question:
+                     question = context.line(lang, "day") if suggestion.window != "unknown" else slots.reply(lang, 6)
+@@ -515,6 +515,16 @@ def create_app(
+         if kind in ("correct", "complaint", "received"):
+             if c["proposal_id"]:
+                 cancel_proposal(db, c)
++            elif (
++                kind == "correct"
++                and c["state"] != "resolved"
++                and "reattempt" in policy.actions
++                and re.fullmatch(
++                    r"(?:please )?(?:keep (?:it|my order|the order)|i (?:still )?want (?:it|the parcel|my order))[.! ]*",
++                    text.casefold().strip(),
++                )
++            ):
++                return say(db, chat, slots.reply(lang, 6))
+             if kind in ("complaint", "received"):
+                 event(db, c, "complaint")
+                 if kind == "received":
+@@ -688,6 +698,23 @@ def create_app(
+                 return conv.ask_window(db, c, held_day, event, say)
+             if (held_slot := conv.previous_slot(db, chat)):
+                 return conv.ask_day(db, c, held_slot, event, say)
++        if (
++            slots.yes(text)
++            and not c["proposal_id"]
++            and c["state"] != "resolved"
++            and "reattempt" in policy.actions
++        ):
++            prev_ai = db.execute(
++                """SELECT body FROM messages WHERE conversation_id=%s AND sender='ai'
++                   AND reply_language IS NULL ORDER BY id DESC LIMIT 1""",
++                (chat,),
++            ).fetchone()
++            if prev_ai and re.search(
++                r"new delivery time|which day|which slot|schedule|reschedule|kab chahiye|samay|दिन और समय|எந்த நாள்",
++                prev_ai[0],
++                re.I,
++            ):
++                return say(db, chat, slots.reply(lang, 6))
+         return say(db, chat, context.clarify(c, policy))
+ 
+     def set_reply_language(db, c, choice, message_id):
+diff --git a/frontend/index.html b/frontend/index.html
+index 3855576..46d0549 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -348,7 +348,7 @@
+                       <th>Language</th>
+                       <th>Owner</th>
+                       <th>Result or state</th>
+-                      <th title="Time elapsed since the failed delivery attempt (or total time to resolve)">Time open</th>
++                      <th title="Time elapsed since the failed delivery attempt (or total time to resolve)">Since NDR</th>
+                       <th>Latest · IST</th>
+                     </tr>
+                   </thead>
+@@ -395,7 +395,7 @@
+             </section>
+             <footer>
+               Refreshes every 4 seconds · Rescues require verified delivery.
+-              Booked re-attempts are counted separately · Time open highlights
++              Booked re-attempts are counted separately · Since NDR highlights
+               unresolved cases past 30 min (amber) and 2 hrs (red).
+             </footer>
+           </section>
+@@ -1091,7 +1091,7 @@
+                     <dd>{{ opsReasonLabel(chat?.reason_code) }}</dd>
+                     <dt>Last attempt</dt>
+                     <dd class="tabular">{{ chat?.attempted_at ? fullTime(chat.attempted_at) : "—" }}</dd>
+-                    <dt>{{ chat?.state === "resolved" ? "Resolved in" : "Time open" }}</dt>
++                    <dt>{{ chat?.state === "resolved" ? "Resolved in" : "Since NDR" }}</dt>
+                     <dd>
+                       <span class="age-pill tabular" :class="ageTone(chat)">
+                         {{ caseAge(chat) }}
+diff --git a/tests/test_audit_improvements.py b/tests/test_audit_improvements.py
+index 5b6172d..563372c 100644
+--- a/tests/test_audit_improvements.py
++++ b/tests/test_audit_improvements.py
+@@ -17,6 +17,7 @@ class AuditImprovements(unittest.TestCase):
+     tearDown = test_pilot.Pilot.tearDown
+     start = test_pilot.Pilot.start
+     send = test_pilot.Pilot.send
++    data = test_pilot.Pilot.data
+ 
+     def test_retry_after_formats(self):
+         self.assertEqual(tms._retry_after_seconds(None), 1.0)
+@@ -99,3 +100,57 @@ class AuditImprovements(unittest.TestCase):
+                 res = c.get("/v1/ndr")
+         self.assertEqual(res.status_code, 200)
+         self.assertEqual(len(attempts), 4)
++
++    def test_refused_conversation_followups(self):
++        # "i want it" with no proposal asks for a day and slot instead of "What should I correct?"
++        self.start("CUSTOMER_REFUSED")
++        reply = self.send("i want it")[0]["text"]
++        self.assertIn("day and slot", reply.lower())
++        self.assertNotIn("correct", reply.lower())
++
++        # Groq reschedule without day/slot asks for day/slot instead of repeating refusal opener
++        answer = delivery_ai.Interpretation(
++            intent="reschedule", language="en", day="unknown", window="unknown",
++            question="Which day and slot work for your delivery?",
++        )
++        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
++            delivery_ai, "reserve", return_value=True
++        ), patch.object(delivery_ai, "select", return_value=(answer, None)):
++            reply = self.send("reschedule it")[0]["text"]
++            self.assertIn("day and slot", reply.lower())
++            self.assertNotIn("refusal", reply.lower())
++
++        # Groq clarify fallback question on CUSTOMER_REFUSED is preserved instead of overwritten
++        clarify = delivery_ai.Interpretation(
++            intent="clarify", language="en", day="unknown", window="unknown",
++            question="Would you like a new delivery slot or a return?",
++        )
++        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
++            delivery_ai, "reserve", return_value=True
++        ), patch.object(delivery_ai, "select", return_value=(clarify, None)):
++            reply = self.send("i want the order")[0]["text"]
++            self.assertEqual(reply, "Would you like a new delivery slot or a return?")
++
++        # Ambiguous "slot or a return?" keeps asking for clarification on bare "yes"
++        reply = self.send("yes")[0]["text"]
++        self.assertIn("refusal", reply.lower())
++
++        # Bare "yes" right after a scheduling question asks for day and slot, not refusal opener
++        sched_q = delivery_ai.Interpretation(
++            intent="clarify", language="en", day="unknown", window="unknown",
++            question="Would you like to schedule a new delivery time for your parcel?",
++        )
++        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
++            delivery_ai, "reserve", return_value=True
++        ), patch.object(delivery_ai, "select", return_value=(sched_q, None)):
++            self.send("where is it")
++        reply = self.send("yes")[0]["text"]
++        self.assertIn("day and slot", reply.lower())
++        self.assertNotIn("refusal", reply.lower())
++
++        # Once booked (resolved), unclear reply never repeats the initial refusal opener
++        self.send("tomorrow morning")
++        self.send("yes")
++        self.assertEqual(self.data()["state"], "resolved")
++        reply = self.send("could u change it npw")[0]["text"]
++        self.assertNotIn("refusal", reply.lower())

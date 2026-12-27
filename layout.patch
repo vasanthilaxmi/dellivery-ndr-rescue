@@ -1,0 +1,188 @@
+diff --git a/frontend/index.html b/frontend/index.html
+index 5728059..3855576 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -206,7 +206,6 @@
+               </div>
+             </div>
+             <div class="ops-strip">
+-              <span>Verified rescues <strong class="tabular">{{ metrics.rescued ?? 0 }}</strong></span>
+               <span>Cost per rescue
+                 <strong class="tabular">{{
+                   metrics.cost_per_rescue_inr == null
+@@ -216,17 +215,15 @@
+               </span>
+               <span>AI calls <strong class="tabular">{{ metrics.ai_calls ?? 0 }}</strong></span>
+               <span v-if="metrics.ai_calls">AI cost <strong class="tabular">₹{{ (metrics.ai_cost_inr ?? 0).toFixed(4) }}</strong></span>
++              <span class="strip-sep" aria-hidden="true"></span>
++              <span>Actioned <strong class="tabular">{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
++              <span>Address <strong class="tabular">{{ metrics.address ?? 0 }}</strong></span>
++              <span>Prepaid <strong class="tabular">{{ metrics.prepaid ?? 0 }}</strong></span>
++              <span>RTO <strong class="tabular">{{ metrics.rto ?? 0 }}</strong></span>
+               <button class="link strip-action" type="button" @click="toggleBrands">
+                 {{ showBrands ? "Hide brand policies" : "Brand policies" }}
+               </button>
+             </div>
+-            <div class="breakdown">
+-              <span>Actioned<strong class="tabular">{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
+-              <span>Re-attempt<strong class="tabular">{{ metrics.reattempt ?? 0 }}</strong></span>
+-              <span>Address<strong class="tabular">{{ metrics.address ?? 0 }}</strong></span>
+-              <span>Prepaid<strong class="tabular">{{ metrics.prepaid ?? 0 }}</strong></span>
+-              <span>RTO<strong class="tabular">{{ metrics.rto ?? 0 }}</strong></span>
+-            </div>
+             <section v-if="showBrands" class="card brand-panel">
+               <div class="brand-head">
+                 <div>
+@@ -385,12 +382,12 @@
+                         <span
+                           class="age-pill tabular"
+                           :class="ageTone(c)"
+-                          :title="c.state === 'resolved' ? 'Resolved in ' + caseAge(c) : 'Elapsed since failed attempt'"
++                          :title="c.state === 'resolved' ? 'Resolved in ' + caseAge(c) : 'From failed attempt: ' + (c.attempted_at ? fullTime(c.attempted_at) : '—') + ' · Chat opened: ' + (c.created_at ? fullTime(c.created_at) : '—')"
+                         >
+                           {{ c.state === "resolved" ? "in " + caseAge(c) : caseAge(c) }}
+                         </span>
+                       </td>
+-                      <td class="tabular">{{ time(c.last_activity || c.created_at) }}</td>
++                      <td class="tabular">{{ fullTime(c.last_activity || c.created_at) }}</td>
+                     </tr>
+                   </tbody>
+                 </table>
+diff --git a/frontend/styles.css b/frontend/styles.css
+index d141413..0ae1623 100644
+--- a/frontend/styles.css
++++ b/frontend/styles.css
+@@ -1400,19 +1400,31 @@ footer {
+ }
+ 
+ .filters {
+-  display: flex;
++  display: grid;
++  grid-template-columns: auto minmax(220px, 1.8fr) repeat(3, minmax(140px, 1fr));
+   align-items: center;
+-  gap: 10px;
+-  padding: 20px;
++  gap: 12px;
++  padding: 16px 20px;
+ }
+ 
+ .filters h2 {
+-  margin-right: auto;
++  white-space: nowrap;
++  padding-right: 6px;
+ }
+ 
+ .filters input {
+   min-width: 0;
+-  width: min(270px, 100%);
++  width: 100%;
++}
++
++@media (max-width: 900px) {
++  .filters {
++    grid-template-columns: 1fr 1fr;
++  }
++  .filters h2,
++  .filters input {
++    grid-column: 1 / -1;
++  }
+ }
+ 
+ .scroll {
+@@ -1625,38 +1637,52 @@ a {
+ .ops-strip {
+   display: flex;
+   flex-wrap: wrap;
+-  gap: 8px 28px;
++  align-items: center;
++  gap: 8px 20px;
+   margin: 0 2px 16px;
+-  font-size: 13.5px;
++  padding: 10px 14px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++  font-size: 13px;
+   color: var(--sub);
+ }
+ 
+ .ops-strip strong {
+   color: var(--jade);
+-  margin-left: 5px;
++  margin-left: 4px;
++}
++
++.strip-sep {
++  width: 1px;
++  height: 16px;
++  background: var(--border);
+ }
+ 
+ .queue-tabs {
+   display: flex;
+   align-items: center;
+-  gap: 14px;
+-  padding: 12px 20px 0;
++  justify-content: space-between;
++  gap: 4px;
++  padding: 8px 14px 0;
+   border-bottom: 1px solid var(--border);
+   overflow-x: auto;
+   scrollbar-width: thin;
+ }
+ 
+ .queue-tab {
++  flex: 1 0 auto;
++  justify-content: center;
+   background: transparent;
+   color: var(--sub);
+   border: none;
+   border-bottom: 2px solid transparent;
+   border-radius: 0;
+-  padding: 9px 6px 12px;
++  padding: 10px 10px 12px;
+   font-size: 13px;
+   font-weight: 600;
+   white-space: nowrap;
+-  gap: 8px;
++  gap: 7px;
+ }
+ 
+ .queue-tab:hover:not(:disabled) {
+@@ -1688,6 +1714,8 @@ a {
+   font-size: 13px;
+   padding: 9px 12px;
+   color: var(--ink-soft);
++  width: 100%;
++  min-width: 0;
+ }
+ 
+ .cell-sub {
+@@ -1815,27 +1843,6 @@ tbody tr.row-urgent:hover {
+   font-weight: 600;
+ }
+ 
+-.breakdown {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 8px;
+-  margin: -4px 0 16px;
+-}
+-
+-.breakdown span {
+-  font-size: 12px;
+-  color: var(--sub);
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 999px;
+-  padding: 5px 12px;
+-}
+-
+-.breakdown strong {
+-  color: var(--ink);
+-  margin-left: 5px;
+-}
+-
+ .brand-panel {
+   padding: 18px 20px;
+   margin-bottom: 16px;
