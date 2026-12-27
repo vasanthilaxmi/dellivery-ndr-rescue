@@ -48,6 +48,11 @@ repeat the fact or add claims, promises, dates, numbers, payment or personal det
 For interpret_delivery: Identify the actual request, including corrections, negations,
 relative dates, spelling variation, code switching and short replies. Interpret casual
 chat abbreviations in context (tmr mng = tomorrow morning, evng = evening, pls = please).
+Hinglish time words: aaj = today, kal/kl = tomorrow, parso/parson = day after tomorrow,
+subah = morning, dopahar = afternoon, shaam/sham = evening.
+Romanized Tamil time words: inniku/innaiku/inru = today, naalai/naalaiku/naalaikku = tomorrow,
+naalanniku = day after tomorrow, kaalai/kaalaila = morning, madhiyam/mathiyam = afternoon,
+maalai/maalaila = evening, varuven = I will be available.
 Distinguish "dont want dis parcel" from "dont want morning". Do not treat a short
 reply as consent. [NAME], [PHONE] and [EMAIL] are redactions. Never ask for, repeat
 or infer their values. If a detail is unclear, ask only for that detail. Use the supplied
