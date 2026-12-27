@@ -64,7 +64,9 @@ def install(app, database, tenant_for_web, history, ticket):
                  count(*) FILTER(WHERE c.state='opted_out' OR o.phone_hash IS NOT NULL) opted_out,
                  count(distinct c.awb) eligible,
                  count(distinct c.awb) FILTER(WHERE c.state='resolved' AND c.outcome IN ('reattempt','address','prepaid')) actioned,
-                 count(distinct r.awb) rescued,round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.attempted_at)/60))::numeric,1) AS minutes
+                 count(distinct r.awb) rescued,
+                 round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.attempted_at)/60))::numeric,1) AS minutes,
+                 round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.created_at)/60) FILTER (WHERE c.state='resolved' AND c.resolved_at >= c.created_at))::numeric,1) AS chat_minutes
                  FROM conversation_context c
                  JOIN ndr_events n ON n.tenant_id=c.tenant_id AND n.ndr_id=c.ndr_id AND n.awb=c.awb
                  LEFT JOIN opt_outs o ON o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash

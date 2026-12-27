@@ -85,6 +85,14 @@ class AuditImprovements(unittest.TestCase):
         self.assertAlmostEqual(m["ai_cost_inr"], 0.02, places=4)
         self.assertIn("reattempt", m)
         self.assertIn("action_rate", m)
+        self.assertIn("chat_minutes", m)
+        # Backdated NDR (10 days ago) keeps headline SLA large while chat_minutes stays small
+        self.q("UPDATE ndr_events SET attempted_at=now()-interval '10 days' WHERE awb=(SELECT awb FROM conversations WHERE id=%s)", (self.id,))
+        self.send("tomorrow morning")
+        self.send("yes")
+        m2 = self.client.get("/api/ops").json()["metrics"]
+        self.assertGreater(float(m2["minutes"]), 14000)
+        self.assertLess(float(m2["chat_minutes"]), 5)
 
     def test_get_retries_with_jitter(self):
         attempts = []

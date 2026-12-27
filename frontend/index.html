@@ -212,7 +212,7 @@
                     ? "—"
                     : Math.round(metrics.minutes) + " min"
                 }}</strong>
-                <span class="stat-hint">Target &lt; 2 hrs</span>
+                <span class="stat-hint" title="Headline counts from courier NDR timestamp (attempted_at); Chat counts from when the conversation opened (created_at).">Target &lt; 2 hrs<template v-if="metrics.chat_minutes != null"> · Chat: {{ Math.round(metrics.chat_minutes) || "&lt;1" }} min</template></span>
               </div>
             </div>
             <div class="ops-strip">
