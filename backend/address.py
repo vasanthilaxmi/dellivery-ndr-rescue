@@ -85,7 +85,23 @@ def collect_reply(text, previous):
                 re.search(r"[^\W\d_]{2}", data.get("line1", ""))):
             data.pop("_place", None)
         needs_place = not data.get("line1") or re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I)
-        if (needs_place and not data.get("_locality") and data == previous
+        lm_match = (
+            re.fullmatch(
+                r"([^\d,;]+?)\s+(?:near|opposite|landmark|behind|beside)\s*:?\s+([^,;]+)",
+                value,
+                re.I,
+            )
+            if not re.search(r"[,;\n]", value) and not pin(value)
+            else None
+        )
+        if lm_match and not data.get("landmark"):
+            data["landmark"] = lm_match[2].strip(" ,.")
+            left = lm_match[1].strip(" ,.")
+            if (needs_place and not data.get("_locality") and not data.get("_place")
+                    and left and len(left.split()) <= 3):
+                data["_place"] = left
+        elif (needs_place and not data.get("_locality") and data == previous
+                and not re.search(r"\b(?:near|opposite|landmark|behind|beside|ke paas)\b|के पास|அருகில்", value, re.I)
                 and label not in {"thanks", "hello", "okay", "fine", "please", "nothing",
                                   "done", "yes", "help", "address", "city", "locality"}
                 and re.fullmatch(r"[^\W\d_][\w\u0900-\u097f\u0b80-\u0bff -]{3,48}", value)

@@ -51,7 +51,7 @@
                 </option>
               </select>
             </label>
-            <button v-if="staff" class="outline signout" @click="logout">
+            <button v-if="staff && config?.auth_required" class="outline signout" @click="logout">
               Sign out
             </button>
             <small

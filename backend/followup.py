@@ -25,7 +25,35 @@ def status_question(text):
     return bool(re.fullmatch(
         r"(?:(?:is|was|has|did|have) (?:my |the |this )?(?:order|shipment|parcel|it|you|i) "
         r"(?:(?:been|already|get|got|being) )*(?:cancell?ed|returned|cancel(?: the order| it)?|going back)"
-        r"|(?:order|return|cancellation) status|(?:my |the )?order cancell?ed\?)\??", normalized(text)
+        r"|(?:when|where) (?:will|is|can) (?:my |the |this )?(?:order|shipment|parcel|delivery|it)"
+        r"(?: (?:come|arrive|reach|be delivered|delivered|now|today|tomorrow))*"
+        r"|(?:mera |hamara )?(?:order|parcel|delivery) (?:kab|kahan)(?: (?:aayega|aayegi|milega|hai))?"
+        r"|(?:order|delivery|return|cancellation|shipment) status|(?:my |the )?order cancell?ed\?)\??",
+        normalized(text),
+    ))
+
+
+def return_question(text):
+    """True when a status question specifically asks whether the order was cancelled or returned."""
+    return bool(re.search(r"\b(?:cancel(?:l?ed|lation)?|return(?:ed)?|going back)\b", normalized(text)))
+
+
+def thanks(text):
+    """Standalone polite gratitude in English, Hinglish, Hindi or Tamil."""
+    return bool(re.fullmatch(
+        r"(?:(?:ok(?:ay)?|alright|great|fine|good)[, ]+)?"
+        r"(?:thanks?(?: you|u)?|thankyou|thx|tysm|ty|dhanyavaad|dhanyawad|shukriya|bahut shukriya|nandri|धन्यवाद|शुक्रिया|நன்றி)"
+        r"(?: (?:so much|a lot|very much|ji|bhai|bro|sir|ma'?am|team))?[.!। ]*",
+        normalized(text),
+    ))
+
+
+def switch_to_cod(text):
+    """True when the customer asks to switch payment back to cash on delivery."""
+    return bool(re.search(
+        r"\b(?:switch|change|revert|convert|go\s*back|back)\s+(?:it\s+|payment\s+|mode\s+)?(?:to\s+)?(?:cod|cash\s+on\s+delivery)\b"
+        r"|\b(?:pay\s+(?:by|in|with)\s+(?:cod|cash)|cod\s+(?:kar\s*do|kar\s*dena|chahiye|please)|keep\s+(?:it\s+)?cod)\b",
+        normalized(text),
     ))
 
 

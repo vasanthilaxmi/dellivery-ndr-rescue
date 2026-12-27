@@ -885,7 +885,7 @@ const app = createApp({
     try {
       this.config = await api("config");
       this.day = this.config.days[0];
-      if (this.guest && this.config.staff) {
+      if (this.guest && this.config.auth_required && this.config.staff) {
         this.error =
           "This browser is signed in as staff. Use a private window for the customer link.";
         return;

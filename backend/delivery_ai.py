@@ -129,7 +129,7 @@ eppo eppadi enga enge yen yaen edhu enna kasu kaasu panam neram thethi thavira p
 # model-generated prose. Preserve common chat spellings for the model.
 _CHAT = frozenset("""
 bro pls plz thx wnt wrk ordr asked ask second thought thnx ty u ur r v cn cud cld wud shud wanna gonna gotta dis dat
-tmr tmrw tomrw mng mrng evng eve aftn morn nite wknd mon tue wed thu fri sat sun
+tmr tmrw tomrw mng mrng mrn evng evg eve aftn aft morn nite wknd mon tue wed thu fri sat sun
 asap rn btw idk dnt dont cnt didnt wont isnt wasnt lemme kinda nah yup nope
 off able enough mind week tonight college paying take takeback convert cashless
 cncl rtn hold way fine ready bcoz coz lyk gonna pickup tday tmrw snd lnk rcv

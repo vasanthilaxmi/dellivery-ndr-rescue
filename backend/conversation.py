@@ -88,7 +88,7 @@ def classify(text):
     # extract a replacement. Without one we only withdraw the pending change.
     if kind in (None, "rto") and re.search(
         r"\b(?:don'?t|dnt|do not) want (?:the |a |an )?"
-        r"(?:morning|afternoon|evening|mng|mrng|evng|aftn|today|tomorrow|tmr|tmrw|this slot)\b",
+        r"(?:morning|afternoon|evening|mng|mrng|mrn|evng|evg|eve|aftn|aft|today|tomorrow|tmr|tmrw|this slot)\b",
         value,
     ) and not re.search(r"\b(?:return|cancel|wapas|send back)\b", value):
         return "reject_time", text

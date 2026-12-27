@@ -87,7 +87,7 @@ def say(db, chat, text):
 
 
 def create_app(
-    dsn=None, secret=None, enable_eval=None, transport=None, web_key=None, password=None
+    dsn=None, secret=None, enable_eval=None, transport=None, web_key=None, password=None, require_login=None
 ):
     app = FastAPI(title="Dellivery • NDR Rescue", docs_url=None, redoc_url=None)
     demo = DemoTMS()
@@ -97,11 +97,14 @@ def create_app(
         enable_eval = os.getenv("ENABLE_EVAL", "false").lower() == "true"
     if web_key is None:
         web_key = os.getenv("TMS_API_KEY", "").strip()
+    if require_login is None:
+        require_login = True if password is not None else os.getenv("REQUIRE_STAFF_LOGIN", "false").lower() == "true"
 
     ticket = access.install(
         app,
         secret,
         os.getenv("OPS_PASSWORD") if password is None else password,
+        require_login=require_login,
     )
 
     def fingerprint(value):
@@ -595,6 +598,10 @@ def create_app(
             return say(db, chat, dialogue.line(lang, kind))
         latest = conv.last_success(db, chat)
         if latest:
+            if context.thanks(text):
+                return say(db, chat, dialogue.line(lang, "thanks"))
+            if conv.last_success(db, chat, "prepaid") and context.switch_to_cod(text):
+                return say(db, chat, dialogue.line(lang, "prepaid_locked"))
             if latest[1] == "rto":
                 return say(db, chat, dialogue.line(lang, "already"))
             if kind == "rto" and conv.last_success(db, chat, "reattempt"):
@@ -659,7 +666,6 @@ def create_app(
             else:
                 fields = (address.collect_reply(text, previous) if collecting_address
                           else address.collect(text, previous))
-            save_draft(db, chat, fields)
             if (
                 not code
                 and fields.get("pincode")
@@ -667,12 +673,18 @@ def create_app(
             ):
                 code = fields["pincode"]
             if code and available is None:
+                save_draft(db, chat, fields)
                 return jobs.handoff(db, c)
             if len(re.findall(r"(?<!\d)\d{5,6}(?!\d)", text)) > 1:
+                fields.pop("pincode", None)
+                save_draft(db, chat, fields)
                 return say(db, chat, dialogue.line(lang, "pin"))
             if code and not available:
+                fields.pop("pincode", None)
+                save_draft(db, chat, fields)
                 event(db, c, "pincode_rejected")
                 return say(db, chat, dialogue.line(lang, "pin"))
+            save_draft(db, chat, fields)
             if not address.complete(fields):
                 return say(db, chat, address.missing(fields, lang))
             if not available or fields["pincode"] != code:
@@ -831,9 +843,12 @@ def create_app(
                 if intent == "status":
                     fact = delivery_tools.read("get_shipment_status", c, None, lambda: client(key, tenant), "", slots.today())
                     lang = preferred or slots.language(text, c["language"])
-                    body = (context.line(lang, "no_return") if fact == "NDR"
+                    body = (context.line(lang, "no_return") if fact == "NDR" and context.return_question(text)
                             else delivery_tools.render(fact, lang, slots.today()))
                     suggestion = delivery_ai.Answer(language=lang, text=body)
+                elif (c["state"] == "resolved"
+                        and (context.thanks(text) or context.switch_to_cod(text))):
+                    pass
                 elif code and (coverage_pin := delivery_tools.coverage_question(text)):
                     # A coverage lookup must not create an address draft or confirm a change.
                     lang = preferred or slots.language(text, c["language"])
@@ -1053,6 +1068,7 @@ def create_app(
         current = slots.today()
         return {
             "staff": request.state.staff,
+            "auth_required": request.state.auth_required,
             "live": bool(web_key),
             "days": [
                 (current + timedelta(days=i)).isoformat()

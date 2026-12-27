@@ -11,6 +11,8 @@ services:
         value: "3.12.11"
       - key: PRODUCTION
         value: "true"
+      - key: REQUIRE_STAFF_LOGIN
+        value: "false"
       - key: ENABLE_EVAL
         value: "true"
       - key: POLL_TMS

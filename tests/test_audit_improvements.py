@@ -143,7 +143,7 @@ class AuditImprovements(unittest.TestCase):
         with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
             delivery_ai, "reserve", return_value=True
         ), patch.object(delivery_ai, "select", return_value=(sched_q, None)):
-            self.send("where is it")
+            self.send("can we fix this")
         reply = self.send("yes")[0]["text"]
         self.assertIn("day and slot", reply.lower())
         self.assertNotIn("refusal", reply.lower())
@@ -197,3 +197,85 @@ class AuditImprovements(unittest.TestCase):
         # 5. sandbox-ndr requires staff auth and live sandbox mode
         self.assertEqual(self.customer.post("/api/ops/sandbox-ndr", json={}).status_code, 401)
         self.assertEqual(self.client.post("/api/ops/sandbox-ndr", json={}).status_code, 409)
+
+    def test_chat_transcript_bug_fixes(self):
+        from backend import address, followup
+
+        # 1. Embedded "<place> near <landmark>" splits cleanly without touching comma addresses
+        parsed = address.collect_reply("Ramnagar near temple", {})
+        self.assertEqual(parsed.get("_place"), "Ramnagar")
+        self.assertEqual(parsed.get("landmark"), "temple")
+        full = address.collect_reply("12 MG Road, near metro, Pune, 400013", {})
+        self.assertEqual(full.get("pincode"), "400013")
+        self.assertEqual(full.get("city"), "Pune")
+        self.assertEqual(full.get("landmark"), "metro")
+
+        # 2. Rejected pincode is not stuck in address_draft on the next turn
+        self.start(reason="ADDRESS_ISSUE")
+        first = self.send("000000")[0]["text"].lower()
+        self.assertIn("pincode", first)
+        follow = self.send("Ramnagar")[0]["text"].lower()
+        self.assertNotIn("couldn’t verify service", follow)
+        self.assertIn("pincode", follow)
+
+        # 3. General ETA/status questions route to read-only status without LLM
+        self.assertTrue(followup.status_question("when will order come"))
+        self.assertFalse(followup.return_question("when will order come"))
+        self.assertTrue(followup.return_question("is my order cancelled?"))
+        with patch.dict(os.environ, {"DELIVERY_AI": "false"}):
+            eta = self.send("when will order come")[0]["text"]
+            self.assertIn("No live location", eta)
+            cancel_q = self.send("is my order cancelled?")[0]["text"]
+            self.assertIn("no confirmed return", cancel_q.lower())
+
+        # 4. 3-letter slot shorthand ("evg") resolves after a held day prompt
+        self.start(reason="CUSTOMER_NOT_REACHABLE")
+        ask = self.send("kal")[0]["text"]
+        self.assertIn("2026-12-24", ask)
+        prop = self.send("evg")[0]["text"].lower()
+        self.assertIn("2026-12-24", prop)
+        self.assertTrue("shaam" in prop or "evening" in prop, prop)
+
+        # 5. "switch to cod" after prepaid returns clear prepaid_locked message
+        self.start(reason="COD_NOT_READY")
+        self.send("pay online")
+        self.send("yes")
+        self.assertEqual(self.data()["outcome"], "prepaid")
+        cod_reply = self.send("switch to cod")[0]["text"].lower()
+        self.assertIn("already been requested", cod_reply)
+        self.assertIn("delivery team", cod_reply)
+
+        # 6. Polite gratitude after resolution returns welcome reply, not "already confirmed"
+        thx = self.send("thank you")[0]["text"].lower()
+        self.assertIn("welcome", thx)
+        self.assertNotIn("already confirmed", thx)
+
+    def test_staff_login_disabled_keeps_customer_tickets(self):
+        from fastapi.testclient import TestClient
+        from backend.main import create_app
+
+        app = create_app(
+            dsn=self.dsn,
+            secret=self.secret,
+            enable_eval=False,
+            password="",
+            require_login=False,
+        )
+        with TestClient(app) as client:
+            cfg = client.get("/api/config")
+            self.assertEqual(cfg.status_code, 200)
+            self.assertEqual(cfg.json()["auth_required"], False)
+            self.assertEqual(cfg.json()["staff"], True)
+
+            # Staff endpoints are directly accessible without a login cookie
+            self.assertEqual(client.get("/api/ops").status_code, 200)
+
+            # Customer chat endpoints still require a valid X-Chat-Ticket
+            opened = client.post("/api/chat", json={"reason": "CUSTOMER_NOT_REACHABLE", "language": "en"})
+            self.assertEqual(opened.status_code, 200)
+            chat_id = opened.json()["conversation_id"]
+            ticket = client.post(f"/api/ops/{chat_id}/invite", json={}).raise_for_status().json()["ticket"]
+            self.assertEqual(client.get(f"/api/chat/{chat_id}").status_code, 401)
+            ok = client.get(f"/api/chat/{chat_id}", headers={"X-Chat-Ticket": ticket})
+            self.assertEqual(ok.status_code, 200)
+

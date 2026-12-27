@@ -18,9 +18,10 @@ def setup():
     load_dotenv(env)
     dsn = os.getenv("DATABASE_URL")
     if os.getenv("PRODUCTION") == "true":
-        if not dsn or not os.getenv("APP_SECRET") or len(os.getenv("OPS_PASSWORD", "")) < 12:
+        need_pw = os.getenv("REQUIRE_STAFF_LOGIN", "false").lower() == "true"
+        if not dsn or not os.getenv("APP_SECRET") or (need_pw and len(os.getenv("OPS_PASSWORD", "")) < 12):
             raise SystemExit(
-                "Set DATABASE_URL, APP_SECRET and OPS_PASSWORD (12 characters minimum)."
+                "Set DATABASE_URL, APP_SECRET and (if REQUIRE_STAFF_LOGIN=true) OPS_PASSWORD (12 characters minimum)."
             )
         Fernet(os.environ["APP_SECRET"])
     if not dsn:

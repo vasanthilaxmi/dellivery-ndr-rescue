@@ -139,6 +139,18 @@ LINES = {
         "पहले ही पुष्टि हो चुकी है। कोई नया बदलाव नहीं हुआ।",
         "ஏற்கனவே உறுதியானது. புதிய மாற்றம் செய்யவில்லை.",
     ),
+    "thanks": (
+        "You’re welcome! Let us know if you need anything else for this delivery.",
+        "Aapka swagat hai! Delivery ke liye kuch aur chahiye toh batayein.",
+        "आपका स्वागत है! इस डिलीवरी के लिए कोई और मदद चाहिए तो बताएं।",
+        "நன்றி! இந்த டெலிவரிக்கு வேறு உதவி தேவைப்பட்டால் தெரிவிக்கவும்.",
+    ),
+    "prepaid_locked": (
+        "An online payment link has already been requested. To switch back to cash on delivery, please ask for our delivery team.",
+        "Online payment link pehle hi manga ja chuka hai. Cash on delivery par wapas jaane ke liye delivery team se baat karein.",
+        "ऑनलाइन भुगतान लिंक पहले ही माँगा जा चुका है। नकद पर वापस जाने के लिए हमारी टीम से बात करें।",
+        "ஆன்லைன் கட்டண இணைப்பு ஏற்கனவே கோரப்பட்டது. நேரில் பணம் செலுத்த மாற்ற எங்கள் குழுவிடம் கேட்கவும்.",
+    ),
 }
 GREET = {
     "ADDRESS_ISSUE": "address",

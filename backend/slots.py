@@ -140,7 +140,9 @@ _HINGLISH = {
     "nhi": "nahi", "nahin": "nahi", "bhjna": "bhejna", "bjna": "bhejna",
 }
 _TERMS = {**_TAMIL_ROMAN, **_HINGLISH, "tmr": "tomorrow", "tmrw": "tomorrow",
-          "evng": "evening", "eve": "evening", "mrng": "morning", "mng": "morning", "aftn": "afternoon"}
+          "evng": "evening", "evg": "evening", "eve": "evening",
+          "mrng": "morning", "mng": "morning", "mrn": "morning",
+          "aftn": "afternoon", "aft": "afternoon"}
 
 
 def roman_tamil(text):

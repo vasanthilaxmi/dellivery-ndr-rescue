@@ -17,7 +17,7 @@ class Login(BaseModel):
     password: SecretStr = Field(min_length=1, max_length=256)
 
 
-def install(app, secret, password):
+def install(app, secret, password, require_login=True):
     production = os.getenv("PRODUCTION") == "true"
     password = password or ""
     attempts = deque()
@@ -39,12 +39,15 @@ def install(app, secret, password):
     identity = "staff:" + hashlib.sha256(password.encode()).hexdigest()
 
     def staff(request):
+        if not require_login:
+            return True
         return bool(password and valid(request.cookies.get("ndr_session"), identity, 8 * 3600))
 
     @app.middleware("http")
     async def protect(req: Request, call_next):
         path = req.url.path
         req.state.staff = staff(req)
+        req.state.auth_required = require_login
         if (
             req.method in ("POST", "PUT")
             and req.headers.get("content-type", "").split(";")[0].strip() != "application/json"
@@ -54,7 +57,7 @@ def install(app, secret, password):
             parts = path.strip("/").split("/")
             customer_path = len(parts) >= 3 and parts[1] == "chat"
             if customer_path:
-                if req.state.staff:
+                if require_login and req.state.staff:
                     return Response(
                         '{"detail":"Open the customer link in a separate private browser session."}',
                         403, media_type="application/json",
