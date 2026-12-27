@@ -66,9 +66,9 @@ def install(app, database, tenant_for_web, history, ticket):
                  count(distinct c.awb) FILTER(WHERE c.state='resolved' AND c.outcome IN ('reattempt','address','prepaid')) actioned,
                  count(distinct r.awb) rescued,round((percentile_cont(.5) within group(order by extract(epoch FROM c.resolved_at-c.attempted_at)/60))::numeric,1) AS minutes
                  FROM conversation_context c
-                 JOIN ndr_events n USING(tenant_id,ndr_id,awb)
+                 JOIN ndr_events n ON n.tenant_id=c.tenant_id AND n.ndr_id=c.ndr_id AND n.awb=c.awb
                  LEFT JOIN opt_outs o ON o.tenant_id=n.tenant_id AND o.phone_hash=n.phone_hash
-                 LEFT JOIN rescued_shipments r USING(tenant_id,awb)
+                 LEFT JOIN rescued_shipments r ON r.tenant_id=c.tenant_id AND r.awb=c.awb
                  WHERE c.tenant_id=%s""",
                 (tenant,),
             ).fetchone()
