@@ -485,8 +485,8 @@ def create_app(
                 question = delivery_ai.question(suggestion, lang)
                 if action == "clarify":
                     question = context.clarify(c, policy, question)
-                elif (c["reason_code"] in ("COD_NOT_READY", "CUSTOMER_REFUSED")
-                      and suggestion.window == "unknown" and not day):
+                elif (c["reason_code"] == "COD_NOT_READY"
+                      and suggestion.window == "unknown" and not day and not question):
                     question = context.clarify(c, policy)
                 elif not question:
                     question = context.line(lang, "day") if suggestion.window != "unknown" else slots.reply(lang, 6)
@@ -515,6 +515,16 @@ def create_app(
         if kind in ("correct", "complaint", "received"):
             if c["proposal_id"]:
                 cancel_proposal(db, c)
+            elif (
+                kind == "correct"
+                and c["state"] != "resolved"
+                and "reattempt" in policy.actions
+                and re.fullmatch(
+                    r"(?:please )?(?:keep (?:it|my order|the order)|i (?:still )?want (?:it|the parcel|my order))[.! ]*",
+                    text.casefold().strip(),
+                )
+            ):
+                return say(db, chat, slots.reply(lang, 6))
             if kind in ("complaint", "received"):
                 event(db, c, "complaint")
                 if kind == "received":
@@ -688,6 +698,23 @@ def create_app(
                 return conv.ask_window(db, c, held_day, event, say)
             if (held_slot := conv.previous_slot(db, chat)):
                 return conv.ask_day(db, c, held_slot, event, say)
+        if (
+            slots.yes(text)
+            and not c["proposal_id"]
+            and c["state"] != "resolved"
+            and "reattempt" in policy.actions
+        ):
+            prev_ai = db.execute(
+                """SELECT body FROM messages WHERE conversation_id=%s AND sender='ai'
+                   AND reply_language IS NULL ORDER BY id DESC LIMIT 1""",
+                (chat,),
+            ).fetchone()
+            if prev_ai and re.search(
+                r"new delivery time|which day|which slot|schedule|reschedule|kab chahiye|samay|दिन और समय|எந்த நாள்",
+                prev_ai[0],
+                re.I,
+            ):
+                return say(db, chat, slots.reply(lang, 6))
         return say(db, chat, context.clarify(c, policy))
 
     def set_reply_language(db, c, choice, message_id):
@@ -718,6 +745,26 @@ def create_app(
             (chat, body, choice),
         )
         return [{"text": body}]
+
+    def _can_auto_resume(db, c):
+        """True only when a chat silently timed out on no_response with no human touch."""
+        if not c or c["handled_by"] != "human" or c["state"] in ("closed", "opted_out", "processing"):
+            return False
+        if db.execute(
+            "SELECT 1 FROM messages WHERE conversation_id=%s AND sender='ops' LIMIT 1",
+            (c["id"],),
+        ).fetchone():
+            return False
+        last = db.execute(
+            """SELECT event_type FROM timeline_events
+               WHERE conversation_id=%s
+                 AND event_type IN ('no_response','staff_takeover','operator_review',
+                                    'retry_escalated','write_rejected_review',
+                                    'shipment_closed','shipment_received','returned_to_bot')
+               ORDER BY id DESC LIMIT 1""",
+            (c["id"],),
+        ).fetchone()
+        return bool(last and last[0] == "no_response")
 
     def turn(chat, msg, evaluation=False):
         text = msg.text.strip()
@@ -760,9 +807,10 @@ def create_app(
             preferred = c["preferred_reply"]
             code = "" if private or unclear or choice else address.pin(text)
             available = False
+            can_resume = _can_auto_resume(db, c)
             if (
                 not stop and not unclear and not private and not choice
-                and c["handled_by"] == "bot"
+                and (c["handled_by"] == "bot" or can_resume)
                 and c["state"] not in ("closed", "opted_out", "processing")
                 and not slots.yes(text) and not repeat_return
             ):
@@ -846,9 +894,15 @@ def create_app(
                         (tenant, tenant, c["ndr_id"]),
                     ).fetchall()
                     stop = True
-                elif c["handled_by"] == "human" or c["state"] == "closed":
+                elif c["state"] == "closed":
+                    return []
+                elif c["handled_by"] == "human" and not _can_auto_resume(db, c):
                     return []
                 else:
+                    if c["handled_by"] == "human":
+                        db.execute("UPDATE conversations SET handled_by='bot' WHERE id=%s", (chat,))
+                        event(db, c, "returned_to_bot")
+                        c["handled_by"] = "bot"
                     policy = brand_policy.load(db, tenant, c["brand"])
                     if choice and choice != "auto" and choice not in policy.languages:
                         return jobs.handoff(db, c)
@@ -1101,6 +1155,28 @@ def create_app(
         @app.post("/api/eval/conversations/{chat}/messages")
         def evaluation_message(chat: UUID, msg: Message):
             return {"messages": turn(chat, msg, True)}
+
+    @app.post("/api/ops/sandbox-ndr")
+    def create_sandbox_ndr(data: BrowserStart):
+        if not web_key:
+            raise HTTPException(409, "Only available in TMS sandbox mode.")
+        tenant = browse_tenant()
+        with client(web_key, tenant) as api:
+            ndr = (
+                api.post(
+                    "/v1/sandbox/ndr",
+                    json={
+                        "reason_code": data.reason,
+                        "language": data.language,
+                        "customer_name": "Demo Customer",
+                    },
+                )
+                .raise_for_status()
+                .json()
+            )
+        if not isinstance(ndr, dict) or not ndr.get("awb"):
+            raise HTTPException(502, "Could not create sandbox NDR.")
+        return start(ndr["awb"], web_key, seed=ndr)
 
     ops.install(app, database, browse_tenant, history, ticket)
 

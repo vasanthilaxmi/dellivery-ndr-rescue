@@ -17,6 +17,7 @@ class AuditImprovements(unittest.TestCase):
     tearDown = test_pilot.Pilot.tearDown
     start = test_pilot.Pilot.start
     send = test_pilot.Pilot.send
+    data = test_pilot.Pilot.data
 
     def test_retry_after_formats(self):
         self.assertEqual(tms._retry_after_seconds(None), 1.0)
@@ -99,3 +100,100 @@ class AuditImprovements(unittest.TestCase):
                 res = c.get("/v1/ndr")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(attempts), 4)
+
+    def test_refused_conversation_followups(self):
+        # "i want it" with no proposal asks for a day and slot instead of "What should I correct?"
+        self.start("CUSTOMER_REFUSED")
+        reply = self.send("i want it")[0]["text"]
+        self.assertIn("day and slot", reply.lower())
+        self.assertNotIn("correct", reply.lower())
+
+        # Groq reschedule without day/slot asks for day/slot instead of repeating refusal opener
+        answer = delivery_ai.Interpretation(
+            intent="reschedule", language="en", day="unknown", window="unknown",
+            question="Which day and slot work for your delivery?",
+        )
+        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
+            delivery_ai, "reserve", return_value=True
+        ), patch.object(delivery_ai, "select", return_value=(answer, None)):
+            reply = self.send("reschedule it")[0]["text"]
+            self.assertIn("day and slot", reply.lower())
+            self.assertNotIn("refusal", reply.lower())
+
+        # Groq clarify fallback question on CUSTOMER_REFUSED is preserved instead of overwritten
+        clarify = delivery_ai.Interpretation(
+            intent="clarify", language="en", day="unknown", window="unknown",
+            question="Would you like a new delivery slot or a return?",
+        )
+        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
+            delivery_ai, "reserve", return_value=True
+        ), patch.object(delivery_ai, "select", return_value=(clarify, None)):
+            reply = self.send("i want the order")[0]["text"]
+            self.assertEqual(reply, "Would you like a new delivery slot or a return?")
+
+        # Ambiguous "slot or a return?" keeps asking for clarification on bare "yes"
+        reply = self.send("yes")[0]["text"]
+        self.assertIn("refusal", reply.lower())
+
+        # Bare "yes" right after a scheduling question asks for day and slot, not refusal opener
+        sched_q = delivery_ai.Interpretation(
+            intent="clarify", language="en", day="unknown", window="unknown",
+            question="Would you like to schedule a new delivery time for your parcel?",
+        )
+        with patch.dict(os.environ, {"DELIVERY_AI": "true", "GROQ_API_KEY": "synthetic"}), patch.object(
+            delivery_ai, "reserve", return_value=True
+        ), patch.object(delivery_ai, "select", return_value=(sched_q, None)):
+            self.send("where is it")
+        reply = self.send("yes")[0]["text"]
+        self.assertIn("day and slot", reply.lower())
+        self.assertNotIn("refusal", reply.lower())
+
+        # Once booked (resolved), unclear reply never repeats the initial refusal opener
+        self.send("tomorrow morning")
+        self.send("yes")
+        self.assertEqual(self.data()["state"], "resolved")
+        reply = self.send("could u change it npw")[0]["text"]
+        self.assertNotIn("refusal", reply.lower())
+
+    def test_auto_resume_and_resume_endpoint(self):
+        from backend import jobs
+
+        # 1. Unattended no_response timeout auto-resumes bot on late customer reply
+        self.start()
+        self.q("UPDATE reminders SET due_at=now()-interval '2 hours' WHERE conversation_id=%s", (self.id,))
+        jobs.timers(self.db)
+        self.q("UPDATE reminders SET sent_at=now()-interval '2 hours', handoff_due_at=now()-interval '1 minute' WHERE conversation_id=%s", (self.id,))
+        jobs.timers(self.db)
+        self.assertEqual(self.data()["handled_by"], "human")
+        replies = self.send("tomorrow evening")
+        self.assertTrue(replies)
+        self.assertIn("2026-12-24", replies[0]["text"])
+        self.assertEqual(self.data()["handled_by"], "bot")
+        events = [e[0] for e in self.q("SELECT event_type FROM timeline_events WHERE conversation_id=%s ORDER BY id", (self.id,))]
+        self.assertIn("returned_to_bot", events)
+
+        # 2. Manual staff takeover NEVER auto-resumes on customer reply
+        self.assertEqual(self.client.post(self.ops + "/takeover", json={}).status_code, 200)
+        self.assertEqual(self.data()["handled_by"], "human")
+        self.assertEqual(self.send("tomorrow morning"), [])
+        self.assertEqual(self.data()["handled_by"], "human")
+
+        # 3. Manual "Return to bot" endpoint hands chat back to bot
+        self.assertEqual(self.customer.post(self.ops + "/resume", json={}).status_code, 401)
+        self.assertEqual(self.client.post(self.ops + "/resume", json={}).status_code, 200)
+        self.assertEqual(self.data()["handled_by"], "bot")
+        self.assertTrue(self.send("tomorrow morning"))
+
+        # 4. no_response followed by a staff message NEVER auto-resumes
+        self.start()
+        self.q("UPDATE reminders SET due_at=now()-interval '2 hours' WHERE conversation_id=%s", (self.id,))
+        jobs.timers(self.db)
+        self.q("UPDATE reminders SET sent_at=now()-interval '2 hours', handoff_due_at=now()-interval '1 minute' WHERE conversation_id=%s", (self.id,))
+        jobs.timers(self.db)
+        self.assertEqual(self.client.post(self.ops + "/reply", json={"text": "Hello from ops team"}).status_code, 200)
+        self.assertEqual(self.send("tomorrow evening"), [])
+        self.assertEqual(self.data()["handled_by"], "human")
+
+        # 5. sandbox-ndr requires staff auth and live sandbox mode
+        self.assertEqual(self.customer.post("/api/ops/sandbox-ndr", json={}).status_code, 401)
+        self.assertEqual(self.client.post("/api/ops/sandbox-ndr", json={}).status_code, 409)

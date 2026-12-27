@@ -175,6 +175,20 @@ def install(app, database, tenant_for_web, history, ticket):
             jobs.handoff(db, c, "staff_takeover", True, "ops")
             return {"ok": True}
 
+    @app.post("/api/ops/{chat}/resume")
+    def resume(chat: UUID):
+        with database() as db, db.transaction():
+            c = lock(db, chat)
+            if c["state"] == "processing":
+                raise HTTPException(409, "A write is in progress. Wait for verification.")
+            if c["handled_by"] == "human":
+                db.execute(
+                    "UPDATE conversations SET handled_by='bot' WHERE id=%s",
+                    (chat,),
+                )
+                jobs.audit(db, c, "returned_to_bot", "ops")
+            return {"ok": True}
+
     @app.post("/api/ops/{chat}/reply")
     def reply(chat: UUID, data: Reply):
         text = data.text.strip()

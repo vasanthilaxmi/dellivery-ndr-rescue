@@ -125,6 +125,16 @@
                   placeholder="Sandbox AWB"
                   required
                 /><button :disabled="busy">Open shipment</button>
+                <button
+                  v-if="!chat"
+                  type="button"
+                  class="outline"
+                  :disabled="busy"
+                  title="Create a fresh test NDR in the TMS sandbox and open its chat"
+                  @click="createSandboxNdr"
+                >
+                  <icon name="plus" size="16"></icon>New test NDR
+                </button>
               </form>
               <template v-else-if="!chat">
                 <span
@@ -348,7 +358,7 @@
                       <th>Language</th>
                       <th>Owner</th>
                       <th>Result or state</th>
-                      <th title="Time elapsed since the failed delivery attempt (or total time to resolve)">Time open</th>
+                      <th title="Time elapsed since the failed delivery attempt (or total time to resolve)">Since NDR</th>
                       <th>Latest · IST</th>
                     </tr>
                   </thead>
@@ -395,7 +405,7 @@
             </section>
             <footer>
               Refreshes every 4 seconds · Rescues require verified delivery.
-              Booked re-attempts are counted separately · Time open highlights
+              Booked re-attempts are counted separately · Since NDR highlights
               unresolved cases past 30 min (amber) and 2 hrs (red).
             </footer>
           </section>
@@ -954,6 +964,14 @@
                 Take over
               </button>
               <button
+                v-if="ops && human && !stopped && chat.state !== 'closed'"
+                class="outline"
+                @click="resume"
+                :disabled="busy || chat.state === 'processing'"
+              >
+                Return to bot
+              </button>
+              <button
                 class="outline"
                 v-if="!invite && !stopped && chat.state !== 'closed'"
                 :disabled="busy"
@@ -1091,7 +1109,7 @@
                     <dd>{{ opsReasonLabel(chat?.reason_code) }}</dd>
                     <dt>Last attempt</dt>
                     <dd class="tabular">{{ chat?.attempted_at ? fullTime(chat.attempted_at) : "—" }}</dd>
-                    <dt>{{ chat?.state === "resolved" ? "Resolved in" : "Time open" }}</dt>
+                    <dt>{{ chat?.state === "resolved" ? "Resolved in" : "Since NDR" }}</dt>
                     <dd>
                       <span class="age-pill tabular" :class="ageTone(chat)">
                         {{ caseAge(chat) }}

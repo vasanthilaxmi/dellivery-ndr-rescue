@@ -41,6 +41,7 @@ const eventNames = {
   ai_day_requested: ["time", "Time window received · waiting for a date"],
   slot_window_requested: ["time", "Day received · waiting for a slot"],
   staff_takeover: ["route", "Staff took over the chat"],
+  returned_to_bot: ["route", "Returned to bot assistant"],
   reminder_sent: ["chat", "Reminder sent"],
   no_response: ["route", "No reply · sent to staff"],
   delivery_confirmed: ["tick", "Delivered according to TMS"],
@@ -1270,6 +1271,28 @@ const app = createApp({
       await this.run(async () => {
         await api("ops/" + this.chat.id + "/takeover", {});
         await this.reload(this.chat.id);
+      });
+    },
+    async resume() {
+      await this.run(async () => {
+        await api("ops/" + this.chat.id + "/resume", {});
+        await this.reload(this.chat.id);
+      });
+    },
+    async createSandboxNdr() {
+      await this.run(async () => {
+        const d = await api("ops/sandbox-ndr", {
+          reason: this.reason,
+          language: this.language,
+        });
+        this.ops = true;
+        this.invite = "";
+        this.chat = null;
+        this.pending = null;
+        this.text = "";
+        this.choosing = false;
+        this.drop = false;
+        await this.reload(d.conversation_id);
       });
     },
     async copyInvite() {

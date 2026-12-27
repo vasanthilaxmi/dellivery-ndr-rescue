@@ -161,6 +161,8 @@ def line(lang, key):
 
 def clarify(c, policy, fallback=None):
     lang = c["language"]
+    if c.get("state") == "resolved":
+        return fallback or dialogue.line(lang, "redirect")
     if c["reason_code"] == "COD_NOT_READY":
         if "prepaid" in policy.actions and "reattempt" in policy.actions:
             return line(lang, "cash")
@@ -169,7 +171,7 @@ def clarify(c, policy, fallback=None):
         if "reattempt" in policy.actions:
             return slots.reply(lang, 6)
     if c["reason_code"] == "CUSTOMER_REFUSED" and "rto" in policy.actions:
-        return dialogue.line(lang, "refused")
+        return fallback or dialogue.line(lang, "refused")
     if c["reason_code"] == "ADDRESS_ISSUE":
         return dialogue.line(lang, "short_text")
     return fallback or dialogue.line(lang, "redirect")
