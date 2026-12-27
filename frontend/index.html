@@ -206,7 +206,6 @@
               </div>
             </div>
             <div class="ops-strip">
-              <span>Verified rescues <strong class="tabular">{{ metrics.rescued ?? 0 }}</strong></span>
               <span>Cost per rescue
                 <strong class="tabular">{{
                   metrics.cost_per_rescue_inr == null
@@ -216,16 +215,14 @@
               </span>
               <span>AI calls <strong class="tabular">{{ metrics.ai_calls ?? 0 }}</strong></span>
               <span v-if="metrics.ai_calls">AI cost <strong class="tabular">₹{{ (metrics.ai_cost_inr ?? 0).toFixed(4) }}</strong></span>
+              <span class="strip-sep" aria-hidden="true"></span>
+              <span>Actioned <strong class="tabular">{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
+              <span>Address <strong class="tabular">{{ metrics.address ?? 0 }}</strong></span>
+              <span>Prepaid <strong class="tabular">{{ metrics.prepaid ?? 0 }}</strong></span>
+              <span>RTO <strong class="tabular">{{ metrics.rto ?? 0 }}</strong></span>
               <button class="link strip-action" type="button" @click="toggleBrands">
                 {{ showBrands ? "Hide brand policies" : "Brand policies" }}
               </button>
-            </div>
-            <div class="breakdown">
-              <span>Actioned<strong class="tabular">{{ metrics.action_rate == null ? '—' : metrics.action_rate + '%' }}</strong></span>
-              <span>Re-attempt<strong class="tabular">{{ metrics.reattempt ?? 0 }}</strong></span>
-              <span>Address<strong class="tabular">{{ metrics.address ?? 0 }}</strong></span>
-              <span>Prepaid<strong class="tabular">{{ metrics.prepaid ?? 0 }}</strong></span>
-              <span>RTO<strong class="tabular">{{ metrics.rto ?? 0 }}</strong></span>
             </div>
             <section v-if="showBrands" class="card brand-panel">
               <div class="brand-head">
@@ -385,12 +382,12 @@
                         <span
                           class="age-pill tabular"
                           :class="ageTone(c)"
-                          :title="c.state === 'resolved' ? 'Resolved in ' + caseAge(c) : 'Elapsed since failed attempt'"
+                          :title="c.state === 'resolved' ? 'Resolved in ' + caseAge(c) : 'From failed attempt: ' + (c.attempted_at ? fullTime(c.attempted_at) : '—') + ' · Chat opened: ' + (c.created_at ? fullTime(c.created_at) : '—')"
                         >
                           {{ c.state === "resolved" ? "in " + caseAge(c) : caseAge(c) }}
                         </span>
                       </td>
-                      <td class="tabular">{{ time(c.last_activity || c.created_at) }}</td>
+                      <td class="tabular">{{ fullTime(c.last_activity || c.created_at) }}</td>
                     </tr>
                   </tbody>
                 </table>
