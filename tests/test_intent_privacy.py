@@ -33,6 +33,18 @@ class ModelFilterTests(unittest.TestCase):
         self.assertEqual(ai.outbound("my phone is 9988776655, tmr mng"), "[PHONE] , tmr mng")
         self.assertFalse(ai.outbound("my phone is 9876543210, flat 7 near temple"))
 
+    def test_option_a_fuzzy_typos_and_multilingual_safety(self):
+        self.assertEqual(ai.outbound("tommorrw evaning pls"), "tomorrow evening pls")
+        self.assertEqual(ai.outbound("reschedul parcle for fridy aftrnoon"), "reschedule parcel for friday afternoon")
+        self.assertEqual(ai.outbound("delivry prepiad paymnt link"), "delivery prepaid payment link")
+        self.assertEqual(ai.outbound("naaliku kaalaila varuven"), "naaliku kaalaila varuven".replace("naaliku", "naalaiku"))
+        self.assertEqual(ai.outbound("bhai parso shamm bhejdo"), "bhai parso shamm bhejdo")
+        # Common Indian names and private towns must still be masked as [hidden]
+        for token in ("Ramesh", "Suresh", "Priya", "Vikram", "Indiranagar", "Andheri", "SecretLocation"):
+            self.assertIn("[hidden]", ai.outbound(f"pls deliver tomorrow evening {token}"), token)
+        # Short message with 2/3 unknowns still stays local
+        self.assertFalse(ai.outbound("deliver AlphaTown BetaTown"))
+
 
 class ModelRouteTests(unittest.TestCase):
     start = test_pilot.Pilot.start

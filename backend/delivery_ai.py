@@ -81,30 +81,44 @@ of for instead rather than but if and or then only except so also actually sorry
 from in on to into between as well might shall earlier latest preferably would possible earliest by until till at after before earlier later around again
 first last next previous same following another other today tomorrow yesterday day days
 morning mornings afternoon afternoons evening evenings night noon midday lunchtime lunch either both those these
-dinner breakfast sunrise sunset dark weekend monday tuesday wednesday thursday friday
+dinner breakfast sunrise sunset dark weekend weekday monday tuesday wednesday thursday friday
 saturday sunday home work office class meeting exam shift out back available unavailable
-away busy travelling traveling reach reachable reachability arrive arrives be being been
-am have has had get got gets finish finishes finished leave leaving return returning
-come comes coming go going make works suit suits fine better prefer possible time times shipment shipments tracking track status update current now has yet already was scheduled rescheduled booking confirmed booked actually failed fail failure location reason coverage sunday sundays policy rules open closed kahan kyun kabhi
+away busy travelling traveling travel trip outstation reach reachable reachability reached calling
+arrive arrives be being been door gate traffic stuck late early urgent urgently fast quickly slow
+am have has had get got gets finish finishes finished leave leaving left return returning
+come comes coming go going make works suit suits fine better prefer possible time times shipment shipments tracking track status update current now has yet already was scheduled rescheduled rescheduling booking confirmed booked actually failed fail failure location reason coverage sunday sundays policy rules open closed kahan kyun kabhi
 slot slots date dates window windows any anytime sometime somewhere whenever soon late early later still best most convenient better fits choose schedule suits possible much would option options new well schedule help may tell share
-send bring try want need like change move postpone reschedule schedule deliver delivery
-delivered deliveries reattempt attempt missed parcel package order courier driver agent
-cancel cancelled keep refuse expect expecting ordered collect received paid prepaid cash
-pay payment online link cod money ready card upi help support speak talk staff person
-thinking unsure decide deciding know switch mode instead option confused anything fine
-someone human team call stop contact contacting messaging message messages unsubscribe
-wrong mistake wait actually sure thanks thank samay kaunsa kis aapko kab aayega aapke liye hai chahenge bata sakte hain bataiye hi hello hey okay cannot without anymore
-ka ki ke ko mein me se par nahi nhi mat haan han nahin kab kabhi aaj kal kl parso
-parson prso subah sham shaam dopahar ghar hoga hu hun ho hai tha thi nahi chahiye
-baad pehle aana aa aao bhejo bhejna bhej sakte sakta karo karna kardo kar de do dena
-badal waqt wale wala fir phir tab tak ab bhai please ji theek sahi galat nahi chahie
-ruko mujhe mera meri par tum aap main band wapas din paise paas mil gaya lena laana
-kaalai kaalaila maalai madhiyam naalai naalaiku naalaikku naalanniku inniku anuppunga
-venam vendam sari seri irukken varuven veetla enakku naal apram appuram mattum illa
-कहाँ क्यों कब मेरा स्थिति पार्सल डिलीवरी कल परसों आज सुबह शाम दोपहर भेज दो दीजिए भेजना नहीं चाहिए को पर के बाद मैं घर पर
-हूँ होगा लाना डिलीवरी कर देना और अभी समय बदल सकते हैं वापस बंद करो मत ऑर्डर
-எங்கே எனது பார்சல் ஏன் எப்போது நிலை நாளை இன்று மறுநாள் காலை மாலை மதியம் வேண்டும் வேண்டாம் அனுப்புங்கள் அனுப்புங்க
-வருவேன் வீட்டில் ஆர்டரை கேன்சல் பண்ணுங்க டெலிவரி செய்யுங்கள் இல்லை மாற்றி பிறகு
+send bring try trying want wanted need like change move postpone postponing reschedule schedule deliver delivery delivering
+delivered deliveries reattempt attempt missed second third parcel package box bag order ordered items item product products courier driver agent
+cancel cancelled cancelling keep keeping refuse expect expecting collect receive receiving received paid prepaid cash
+pay payment paying online link cod money ready card upi help support speak talk staff person
+thinking unsure decide deciding know switch switching mode instead option confused anything fine
+someone anyone everyone nobody human team call stop contact contacting messaging message messages unsubscribe
+wrong mistake wait waiting actually sure definitely really basically honestly already always usually often sometimes
+thanks thank issue problem delay delayed missing nobody brother sister mother father wife husband parents family friend
+box amount price charge charges extra nothing everything something neither
+ka ki ke ko mein me se par pe ye yeh wo woh is ise isko nahi nhi mat haan han ha nahin kab kabhi aaj kal kl parso
+parson prso subah subha sham shaam dopahar raat ghar bahar kaam chutti hoga hogi honge hu hun hoon ho hai tha thi the nahi chahiye chaiye
+baad pehle aana aa aao aaya aayi aaye bhejo bhejna bhej bhejdo bhejiye bhej sakte sakta sakti karo karna kardo karlo kijiye kar de do dena dijiye
+badal badlo badalna waqt samay wale wala fir phir tab tak ab bhai bhaiya behen mummy papa ji theek thik sahi galat chahie
+ruko ruk mujhe mera meri mere hum humko par pe tum aap aapka aapki aapko band wapas vapas vapasi din hafte mahine paise paisa paas mil milega gaya gayi gaye lena lunga lungi lijiye lo laana
+mangwana rakh rakho jaldi der koi kuch kisi kahan kyun kyu kaise kaunsa kaunsi kitne kitna bata batao bataiye batana
+raha rahi rahe rha rhi rhe lekin magar kyunki agar jab tab tak toh to bas sirf aur ya bhi soch pata malum samajh
+kaalai kaalaila kalaila maalai maalaila malaila madhiyam mathiyam madiyam naalai naalaiku naalaikku nalaiku naalanniku naalannikku naalanniki inniku innaiku inru indru
+anuppunga anupunga anuppu anuppalam anuppa iravu raathiri venam vendam venda venum vendum sari seri seriya
+irukken iruken irukkiren irukum irukku iruku varuven varven vaanga vanga veetla veetula veedu veliya velai
+enakku enaku enoda ennoda ennaku naan nan neenga ninga ungal idhu ithu andha antha apram appuram aprm approm munnadi pinnadi ippove ippo ipo mattum illa illai illama
+aama aam aamam theva thevai maathi maathunga mathunga maatha matha thiruppi thirupi thirupee rattu
+pannunga panunga panna pannalama panlam seiyunga seiyalam kudunga kodunga kudu vangikuren vanguren paaka paarkalam sollunga solunga
+eppo eppadi enga enge yen yaen edhu enna kasu kaasu panam neram thethi thavira podhum mudiyathu mudiyum venuma vendaama romba konjam
+कहाँ क्यों कब कैसे कौन सा मेरा मेरी मुझे हम आप आपका यह वह इस पर में से को का की के और या भी सिर्फ फिर तो लेकिन अगर जब तब तक स्थिति पार्सल डिलीवरी ऑर्डर कूरियर
+कल परसों आज सुबह शाम दोपहर रात भेज भेजो भेजना भेजें दीजिए करो करना करें दें दो लेना लूँगा लूँगी नहीं मत हाँ जी ठीक सही गलत चाहिए
+वापस वापसी रद्द कैंसल ऑनलाइन भुगतान लिंक प्रीपेड नकद पैसे घर बाहर काम ऑफिस अभी बाद पहले जल्दी देर दिन तारीख समय मदद बात रुकिए इंतज़ार सोच
+सकता सकती सकते हूँ हैं है था थी थे होगा होगी आया मिला बदल बदलो बदलना बदलें संपर्क बंद
+எங்கே எனது எனக்கு நான் நீங்கள் இந்த அந்த ஏன் எப்போது எப்படி என்ன நிலை நாளை இன்று மறுநாள் காலை மாலை மதியம் இரவு வேண்டும் வேண்டாம்
+அனுப்புங்கள் அனுப்புங்க அனுப்பு அனுப்ப இருப்பேன் வருவேன் வீட்டில் வெளியே அலுவலகம் அப்புறம் பிறகு முன்பு இப்போது மட்டும்
+திருப்பி ரத்து கேன்சல் மாற்று மாற்ற மாத்தி செய்யுங்கள் பண்ணுங்க பண்ணலாம் கொடுங்கள் சொல்லுங்கள் ஆன்லைன் பணம் இணைப்பு கட்டணம் முன்பணம்
+பார்சல் ஆர்டர் டெலிவரி கூரியர் நாள் தேதி நேரம் முடியாது முடியும் உதவி ஊழியர் நன்றி நிறுத்து ஆம் ஆமா சரி இல்லை
 """.split())
 # Input only. Never use shorthand expansion to infer consent or to approve
 # model-generated prose. Preserve common chat spellings for the model.
@@ -116,16 +130,18 @@ off able enough mind week tonight college paying take takeback convert cashless
 cncl rtn hold way fine ready bcoz coz lyk gonna pickup tday tmrw snd lnk rcv
 thru outside msg shld tht ok let right soonest
 kr kardo krdo krna krlo karlo dedo dena dijiye bhejna bhejdo bhai yaar acha
-hoga chalega karwa mujhe muje krke bas hu hoon mera mujko rha rhi abhi paisa
+hoga chalega karwa mujhe muje krke bas hu hoon mera mujko rha rhi rhe abhi paisa shamm
 """.split())
 _ALLOWED_INPUT = _PUBLIC | _CHAT
-# Normalize novel shortened spellings and transpositions to known delivery
+# Normalize novel shortened spellings and typos strictly to known non-PII delivery
 # words only. Ambiguous matches stay hidden. No customer token is cached.
 _REPAIR = frozenset("""
 tomorrow morning afternoon evening today yesterday monday tuesday wednesday
 thursday friday saturday sunday delivery deliver reschedule postpone available
-parcel package payment prepaid online please return cancel change instead
-prefer schedule courier booking possible shaam subah dopahar bhejna chahiye
+unavailable parcel package payment prepaid online please return cancel change
+instead prefer schedule courier booking possible shaam subah dopahar bhejna
+bhejdo chahiye wapas parso naalaiku naalanniku kaalai madhiyam maalai
+anuppunga vendam thiruppi
 """.split())
 
 
@@ -152,6 +168,48 @@ def _short_forms():
     return {key: next(iter(options)) for key, options in forms.items() if len(options) == 1}
 
 
+def _damerau_distance(a, b, limit=2):
+    """Bounded optimal string alignment distance for typo repair."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limit:
+        return limit + 1
+    prev2 = None
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        curr = [i] + [0] * lb
+        row_min = curr[0]
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            best = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
+                best = min(best, prev2[j - 2] + 1)
+            curr[j] = best
+            if best < row_min:
+                row_min = best
+        if row_min > limit:
+            return limit + 1
+        prev2, prev = prev, curr
+    return prev[lb]
+
+
+def _fuzzy_repair(word):
+    """Repair only close, unambiguous typos matching non-PII _REPAIR delivery words."""
+    if not word.isascii() or not word.isalpha() or len(word) < 5:
+        return "[hidden]"
+    max_dist = 1 if len(word) <= 6 else 2
+    best_dist = max_dist + 1
+    hits = set()
+    for target in _REPAIR:
+        dist = _damerau_distance(word, target, best_dist if best_dist <= max_dist else max_dist)
+        if dist < best_dist:
+            best_dist = dist
+            hits = {target}
+        elif dist == best_dist and dist <= max_dist:
+            hits.add(target)
+    return next(iter(hits)) if len(hits) == 1 else "[hidden]"
+
+
 _FORMS = _short_forms()
 _MARKERS = {"[name]": "[NAME]", "[phone]": "[PHONE]", "[email]": "[EMAIL]"}
 _ALIASES = {"bjna": "bhejna", "bhjna": "bhejna", "chahiya": "chahiye",
@@ -172,7 +230,10 @@ def _model_word(word):
         compact = re.sub(r"([a-z])\1+", r"\1", word)
         if compact in _REPAIR or compact in _CHAT:
             return compact
-        return _FORMS.get(word, _FORMS.get(compact, "[hidden]"))
+        repaired = _FORMS.get(word, _FORMS.get(compact))
+        if repaired:
+            return repaired
+        return _fuzzy_repair(word)
     return "[hidden]"
 
 
@@ -185,7 +246,14 @@ def outbound(text):
     words = re.findall(r"\[(?:name|phone|email)\]|[,\?!]|(?:\w|[\u0900-\u097f\u0b80-\u0bff])+(?:'[a-z]+)*",
                        clean.casefold())
     safe = [_model_word(w) for w in words]
-    if not any(w in _ALLOWED_INPUT for w in safe) or safe.count("[hidden]") > len(words) // 3:
+    known = sum(1 for w in safe if w in _ALLOWED_INPUT)
+    hidden = safe.count("[hidden]")
+    if known == 0:
+        return ""
+    # Allow slightly more redacted noise when the customer gave multiple clear delivery words;
+    # keep strict 1/3 limit on short messages so uncertain text stays local.
+    limit = len(words) // 2 if known >= 3 else len(words) // 3
+    if hidden > limit:
         return ""
     return " ".join(safe)
 
