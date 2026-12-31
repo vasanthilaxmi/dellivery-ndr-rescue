@@ -12,6 +12,7 @@ WORDS = {
     "hinglish": ("subah", "dopahar", "shaam"),
     "hi": ("सुबह", "दोपहर", "शाम"),
     "ta": ("காலை", "மதியம்", "மாலை"),
+    "te": ("ఉదయం", "మధ్యాహ్నం", "సాయంత్రం"),
 }
 TEXT = {
     "en": (
@@ -50,6 +51,15 @@ TEXT = {
         "ஏற்கனவே பதிவு செய்யப்பட்டது. புதிய பதிவு எதுவும் இல்லை.",
         "நாள் மற்றும் நேரத்தை தெரிவிக்கவும். உதாரணம் “நாளை மாலை”.",
     ),
+    "te": (
+        "డెలివరీ సమయంలో మిమ్మల్ని సంప్రదించలేకపోయాము. ఏ రోజు మరియు సమయం మీకు అనుకూలంగా ఉంటుంది?",
+        "{day} {slot} డెలివరీని నిర్ధారించమంటారా? నిర్ధారించడానికి అవును అని పంపండి లేదా వేరే సమయం చెప్పండి.",
+        "{day} {slot} కోసం డెలివరీ రీషెడ్యూల్ చేయబడింది.",
+        "ఈరోజు లేదా తర్వాతి మూడు రోజులలో ఆదివారం కాకుండా ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం ఎంచుకోండి.",
+        "మీ అభ్యర్థన పరిశీలించబడుతోంది. బుకింగ్ ఇంకా నిర్ధారించబడలేదు.",
+        "ఆ స్లాట్ ఇప్పటికే బుక్ అయింది. కొత్త బుకింగ్ చేయబడలేదు.",
+        "దయచేసి రోజు మరియు సమయం పంపండి, ఉదాహరణకు “రేపు సాయంత్రం”.",
+    ),
 }
 
 
@@ -82,6 +92,7 @@ def confirm_flexible(lang, payload):
         "hinglish": "{day} ko {slot} ki booking ke liye Haan likhein.",
         "hi": "{day} को {slot} की बुकिंग के लिए हाँ लिखें।",
         "ta": "{day} {slot} டெலிவரியை உறுதி செய்ய ஆம் என எழுதவும்.",
+        "te": "{day} {slot} బుక్ చేయడానికి అవును అని పంపండి.",
     }[lang]
     return template.format(day=payload["date"], slot=WORDS[lang][SLOTS.index(payload["slot"])])
 
@@ -90,18 +101,22 @@ def flexible_question(lang, current, rejected=None):
     options = [day for day in sorted(available_days(current)) if flexible_window(day, current)]
     if rejected == current and allowed(current, current) and current not in options:
         reason = ("All of today’s windows have started.", "Aaj ke sabhi slot shuru ho chuke hain.",
-                  "आज के सभी स्लॉट शुरू हो चुके हैं।", "இன்றைய நேரங்கள் அனைத்தும் தொடங்கிவிட்டன.")
+                  "आज के सभी स्लॉट शुरू हो चुके हैं।", "இன்றைய நேரங்கள் அனைத்தும் தொடங்கிவிட்டன.",
+                  "ఈరోజు స్లాట్లు అన్నీ ప్రారంభమయ్యాయి.")
     elif rejected and rejected.weekday() == 6:
         reason = ("We don’t deliver on Sundays.", "Sunday ko delivery nahi hoti.",
-                  "रविवार को डिलीवरी नहीं होती।", "ஞாயிறு டெலிவரி இல்லை.")
+                  "रविवार को डिलीवरी नहीं होती।", "ஞாயிறு டெலிவரி இல்லை.",
+                  "ఆదివారం డెలివరీ ఉండదు.")
     elif rejected:
         reason = ("That date is unavailable.", "Yeh din available nahi hai.",
-                  "यह तारीख उपलब्ध नहीं है।", "இந்த நாள் கிடைக்கவில்லை.")
+                  "यह तारीख उपलब्ध नहीं है।", "இந்த நாள் கிடைக்கவில்லை.",
+                  "ఆ తేదీ అందుబాటులో లేదు.")
     else:
-        reason = ("",) * 4
-    index = ("en", "hinglish", "hi", "ta").index(lang)
+        reason = ("",) * 5
+    index = ("en", "hinglish", "hi", "ta", "te").index(lang)
     question = ("I’ll suggest a time. Which day works for you?", "Koi bhi slot chalega. Kaunsa din chahiye?",
-                "कोई भी समय ठीक है। कौन सी तारीख चुनेंगे?", "எந்த நேரமும் சரி. எந்த நாள் வசதி?")[index]
+                "कोई भी समय ठीक है। कौन सी तारीख चुनेंगे?", "எந்த நேரமும் சரி. எந்த நாள் வசதி?",
+                "ఏ సమయమైనా పర్వాలేదు. ఏ రోజు అనుకూలంగా ఉంటుంది?")[index]
     return " ".join(x for x in (reason[index], question, ", ".join(d.isoformat() for d in options)) if x)
 
 
@@ -122,6 +137,7 @@ def sunday_reply(lang, current):
         "hinglish": "Sunday ko delivery nahi hoti. Inmein se ek din chunein — {days}. Saath mein subah, dopahar ya shaam batayein.",
         "hi": "रविवार को डिलीवरी नहीं होती। इन तारीखों में से एक चुनें — {days}। साथ में सुबह, दोपहर या शाम बताएं।",
         "ta": "ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. {days} ஆகிய தேதிகளில் ஒன்றைத் தேர்ந்தெடுத்து காலை, மதியம் அல்லது மாலை என நேரத்தையும் சொல்லுங்கள்.",
+        "te": "ఆదివారం డెలివరీ ఉండదు. అందుబాటులో ఉన్న తేదీలు: {days}. ఏ రోజు మరియు సమయం కావాలో చెప్పండి.",
     }
     return templates[lang].format(days=options)
 
@@ -135,18 +151,94 @@ _TAMIL_ROMAN = {
     "madhiyam": "afternoon", "mathiyam": "afternoon", "maalai": "evening",
     "maalaila": "evening", "anuppunga": "send", "vendam": "not", "venam": "not",
 }
+_TELUGU_ROMAN = {
+    "eeroju": "today", "eroju": "today", "repu": "tomorrow",
+    "ellundi": "day after tomorrow", "ellandi": "day after tomorrow",
+    "udayam": "morning", "podunna": "morning", "madhyanam": "afternoon",
+    "sayantram": "evening", "sayanthram": "evening", "pampandi": "send",
+    "pampinchandi": "send", "vaddu": "not", "oddu": "not", "avunu": "yes",
+}
+_TELUGU_SCRIPT = {
+    "ఈరోజు": "today",
+    "రేపు": "tomorrow",
+    "ఎల్లుండి": "day after tomorrow",
+    "ఉదయం": "morning",
+    "మధ్యాహ్నం": "afternoon",
+    "సాయంత్రం": "evening",
+    "పంపండి": "send",
+    "పంపించండి": "send",
+    "వద్దు": "not",
+}
 _HINGLISH = {
     "kl": "kal", "prso": "parso", "prson": "parson", "sham": "shaam",
     "nhi": "nahi", "nahin": "nahi", "bhjna": "bhejna", "bjna": "bhejna",
+    "bjdo": "bhejdo", "chahiya": "chahiye", "chahie": "chahiye",
+    "muje": "mujhe", "kardho": "kardo",
 }
-_TERMS = {**_TAMIL_ROMAN, **_HINGLISH, "tmr": "tomorrow", "tmrw": "tomorrow",
+_TERMS = {**_TAMIL_ROMAN, **_TELUGU_ROMAN, **_HINGLISH, "tmr": "tomorrow", "tmrw": "tomorrow",
           "evng": "evening", "evg": "evening", "eve": "evening",
           "mrng": "morning", "mng": "morning", "mrn": "morning",
           "aftn": "afternoon", "aft": "afternoon"}
 
+REPAIR_WORDS = frozenset("""
+tomorrow morning afternoon evening today yesterday monday tuesday wednesday
+thursday friday saturday sunday delivery deliver reschedule postpone available
+unavailable parcel package payment prepaid online please return cancel change
+instead prefer schedule courier booking possible shaam subah dopahar bhejna
+bhejdo chahiye wapas parso naalaiku naalanniku kaalai madhiyam maalai
+anuppunga vendam thiruppi repu ellundi udayam madhyanam sayantram pampandi vaddu
+""".split())
+
 
 def roman_tamil(text):
     return any(w in _TAMIL_ROMAN for w in re.findall(r"\b[a-z]+\b", text.lower()))
+
+
+def roman_telugu(text):
+    return any(w in _TELUGU_ROMAN for w in re.findall(r"\b[a-z]+\b", text.lower()))
+
+
+def _damerau_distance(a, b, limit):
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limit:
+        return limit + 1
+    prev2 = None
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        curr = [i] + [0] * lb
+        row_min = curr[0]
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            best = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
+                best = min(best, prev2[j - 2] + 1)
+            curr[j] = best
+            if best < row_min:
+                row_min = best
+        if row_min > limit:
+            return limit + 1
+        prev2, prev = prev, curr
+    return prev[lb]
+
+
+def repair_delivery_word(word, *, candidates=REPAIR_WORDS, fallback=None):
+    """Repair close, unambiguous typos matching non-PII delivery words."""
+    if not word.isascii() or not word.isalpha() or len(word) < 5:
+        return word if fallback is None else fallback
+    max_dist = 1 if len(word) <= 6 else 2
+    best_dist = max_dist + 1
+    hits = set()
+    for target in candidates:
+        dist = _damerau_distance(word, target, best_dist if best_dist <= max_dist else max_dist)
+        if dist < best_dist:
+            best_dist = dist
+            hits = {target}
+        elif dist == best_dist and dist <= max_dist:
+            hits.add(target)
+    if len(hits) == 1:
+        return next(iter(hits))
+    return word if fallback is None else fallback
 
 
 def repair_window(word):
@@ -169,21 +261,38 @@ def repair_window(word):
     return candidates[0] if len(candidates) == 1 else word
 
 
+def normalize_telugu_script(text):
+    """Normalize Telugu script delivery terms on a working copy."""
+    working = text
+    for src, dst in _TELUGU_SCRIPT.items():
+        working = working.replace(src, dst)
+    return working
+
+
 def scheduling_words(text):
+    working = normalize_telugu_script(text)
+
     def word(m):
         raw = m[0]
         canonical = _TERMS.get(raw) or repair_window(raw)
+        if canonical == raw and raw not in SLOTS:
+            repaired = repair_delivery_word(raw)
+            if repaired in ("today", "tomorrow", "yesterday", *SLOTS,
+                            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"):
+                canonical = repaired
         # Correct repeated letters only for a known time word, never for consent.
         short = re.sub(r"([a-z])\1+", r"\1", canonical)
         return next((slot for slot in SLOTS if re.sub(r"([a-z])\1+", r"\1", slot) == short), canonical)
-    return re.sub(r"\b[a-z]+\b", word, text.casefold())
+
+    return re.sub(r"\b[a-z]+\b", word, working.casefold())
 
 
 _LANGUAGE_NAMES = {
-    "english": "en", "अंग्रेजी": "en", "अंग्रेज़ी": "en", "ஆங்கிலம்": "en",
-    "hindi": "hi", "हिंदी": "hi", "हिन्दी": "hi", "இந்தி": "hi",
+    "english": "en", "अंग्रेजी": "en", "अंग्रेज़ी": "en", "ஆங்கிலம்": "en", "ఇంగ్లీష్": "en",
+    "hindi": "hi", "हिंदी": "hi", "हिन्दी": "hi", "இந்தி": "hi", "హిందీ": "hi",
     "hinglish": "hinglish", "हिंग्लिश": "hinglish",
-    "tamil": "ta", "தமிழ்": "ta", "तमिल": "ta",
+    "tamil": "ta", "தமிழ்": "ta", "तमिल": "ta", "తమిళం": "ta",
+    "telugu": "te", "తెలుగు": "te", "तेलुगु": "te",
 }
 
 
@@ -207,11 +316,15 @@ def requested_language(text):
         return "ta"
     if value in {"ஆங்கிலத்தில் பேசுங்கள்", "ஆங்கிலத்தில் பதில் சொல்லுங்கள்", "ஆங்கிலத்தில்"}:
         return "en"
+    if value in {"తెలుగులో మాట్లాడండి", "తెలుగులో చెప్పండి", "తెలుగులో"}:
+        return "te"
     return _LANGUAGE_NAMES.get(value)
 
 
 def language(text, fallback):
     # An explicit script change also applies on the confirmation turn.
+    if re.search("[\u0c00-\u0c7f]", text):
+        return "te"
     if re.search("[஀-௿]", text):
         return "ta"
     if re.search("[ऀ-ॿ]", text):
@@ -221,6 +334,8 @@ def language(text, fallback):
         or re.fullmatch(r"\d{4}-\d{2}-\d{2} (morning|afternoon|evening)", text.lower())
     ):
         return fallback
+    if roman_telugu(text):
+        return "te"
     if roman_tamil(text):
         return "ta"
     if any(w in _HINGLISH for w in re.findall(r"\b[a-z]+\b", text.lower())):
@@ -282,6 +397,10 @@ def yes(text):
         "ஆம்",
         "ஆமா",
         "ஆம், சரி",
+        "avunu",
+        "sare",
+        "అవును",
+        "సరే",
     }
 
 
@@ -330,6 +449,37 @@ def clock_window(text):
     slot = ("morning" if 6 <= hour < 12 else "afternoon" if 12 <= hour < 17
             else "evening" if 17 <= hour < 22 else "unclear")
     return (text[:match.start()] + " " + text[match.end():]).strip(), slot
+
+
+def extract_temporal_for_model(text):
+    """Extract safe temporal tokens on a working copy before digit masking.
+
+    - Unqualified clock times in a valid window (e.g., 'at 7 PM') map to that window.
+    - Qualified or constrained clock times (e.g., 'after 6 PM', 'before 11 am') become
+      '[TIME_CONSTRAINT]' so exact constraints are never flattened into an unrestricted slot.
+    - Phone numbers, PINs, and house numbers remain untouched for PII masking.
+    """
+    working = normalize_telugu_script(text)
+    found = list(_CLOCK.finditer(working))
+    if not found:
+        return working
+    qualifiers = re.sub(r"\bday after tomorrow\b|\b\d{4}-\d{2}-\d{2}\b", " ", working, flags=re.I)
+    constrained = len(found) != 1 or bool(re.search(
+        r"\b(?:between|after|before|until|except|only|exactly|by|from|or)\b|\d\s*[-–]\s*\d",
+        qualifiers, re.I,
+    ))
+
+    def _replace_clock(match):
+        hour = int(match[4]) if match[4] else int(match[1]) % 12 + 12 * (match[3].lower() == "p")
+        if constrained or hour < 6 or hour >= 22:
+            return "[TIME_CONSTRAINT]"
+        if 6 <= hour < 12:
+            return "morning"
+        if 12 <= hour < 17:
+            return "afternoon"
+        return "evening"
+
+    return _CLOCK.sub(_replace_clock, working)
 
 
 def replacement_day(text):
@@ -514,6 +664,7 @@ def past_reply(lang, current):
         "hinglish": "Woh din beet gaya. Inmein se din chunein — ",
         "hi": "वह तारीख बीत गई है। इनमें से कोई दिन चुनें — ",
         "ta": "அந்த நாள் முடிந்துவிட்டது. இந்த நாட்களில் ஒன்றைத் தேர்ந்தெடுக்கவும் — ",
+        "te": "ఆ తేదీ ముగిసిపోయింది. దయచేసి వీటిలో ఒక తేదీని ఎంచుకోండి — ",
     }[lang] + dates + "."
 
 
@@ -525,10 +676,12 @@ def day_question(lang, slot, current, rejected=None):
         reason = past_reply(lang, current)
     elif rejected and rejected.weekday() == 6:
         reason = {"en": "We don’t deliver on Sundays.", "hinglish": "Sunday ko delivery nahi hoti.",
-                  "hi": "रविवार को डिलीवरी नहीं होती।", "ta": "ஞாயிறு டெலிவரி இல்லை."}[lang] + " " + dates
+                  "hi": "रविवार को डिलीवरी नहीं होती।", "ta": "ஞாயிறு டெலிவரி இல்லை.",
+                  "te": "ఆదివారం డెలివరీ ఉండదు."}[lang] + " " + dates
     elif rejected:
         reason = {"en": "That date is outside the delivery window.", "hinglish": "Yeh din available nahi hai.",
-                  "hi": "यह तारीख उपलब्ध नहीं है।", "ta": "இந்த நாள் கிடைக்கவில்லை."}[lang] + " " + dates
+                  "hi": "यह तारीख उपलब्ध नहीं है।", "ta": "இந்த நாள் கிடைக்கவில்லை.",
+                  "te": "ఆ తేదీ అందుబాటులో లేదు."}[lang] + " " + dates
     else:
         reason = dates
     ask = {
@@ -536,6 +689,7 @@ def day_question(lang, slot, current, rejected=None):
         "hinglish": "{slot} ki delivery ke liye kaunsa din chahiye?",
         "hi": "{slot} की डिलीवरी किस दिन चाहिए?",
         "ta": "{slot} டெலிவரிக்கு எந்த நாள் வசதியாக இருக்கும்?",
+        "te": "{slot} డెలివరీకి ఏ రోజు అనుకూలంగా ఉంటుంది?",
     }[lang].format(slot=WORDS[lang][SLOTS.index(slot)])
     return reason + " " + ask
 
@@ -547,6 +701,7 @@ def limit_reply(lang, current):
         "hinglish": "Aakhri delivery date {last} hai. Sunday chhodkar kaunsa din aur slot chahiye?",
         "hi": "आखिरी उपलब्ध तारीख {last} है। रविवार छोड़कर कौन सा दिन और समय चाहिए?",
         "ta": "கடைசி டெலிவரி தேதி {last}. ஞாயிறு தவிர எந்த நாள் மற்றும் நேரம் வேண்டும்?",
+        "te": "అందుబాటులో ఉన్న చివరి డెలివరీ తేదీ {last}. ఆదివారం కాకుండా ఏ రోజు మరియు సమయం కావాలి?",
     }
     return limits[lang].format(last=latest)
 

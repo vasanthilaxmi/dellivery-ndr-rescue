@@ -861,9 +861,12 @@ def create_app(
                     )
                 elif delivery_ai.enabled() and not context.preserve_local(text, intent, request):
                     draft = json.loads(Fernet(secret).decrypt(bytes(c["address_draft"]))) if c["address_draft"] else {}
+                    with client(key, tenant) as api:
+                        snapshot = conv.shipment(api, c["awb"])
                     suggestion = delivery_ai.interpret(
                         db, c, text, lambda: client(key, tenant),
                         address_in_progress=collecting_address or bool(set(draft) - {"city"}),
+                        shipment=snapshot,
                     )
                 if isinstance(suggestion, delivery_ai.Answer):
                     code = ""
@@ -872,8 +875,9 @@ def create_app(
                         or (intent is None and (slots.parse_request(request, slots.today())[0]
                                                 or slots.short_day(request, slots.today())
                                                 or conv.window_word(request) or context.flexible(text)))):
-                    with client(key, tenant) as api:
-                        snapshot = conv.shipment(api, c["awb"])
+                    if snapshot is None:
+                        with client(key, tenant) as api:
+                            snapshot = conv.shipment(api, c["awb"])
                     if conv.closed(snapshot):
                         code = ""
                     elif not code and conv.landmark(text):

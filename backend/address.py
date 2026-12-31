@@ -27,12 +27,13 @@ def plausible_place(s):
     )
 
 
-_PREFIX = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ")
+_PREFIX = ("I still need ", "Abhi yeh chahiye — ", "अभी ये जानकारी चाहिए — ", "இன்னும் தேவை — ", "ఇంకా ఇవి కావాలి — ")
 _PLACE = (
     "Is that the city or the locality? Reply “city” or “locality”.",
     "Yeh city hai ya locality? “City” ya “locality” likhein.",
     "यह शहर है या इलाका? “शहर” या “इलाका” लिखें।",
     "இது நகரமா அல்லது பகுதியா? “நகரம்” அல்லது “பகுதி” என எழுதவும்.",
+    "అది నగరమా లేదా ప్రాంతమా? “city” లేదా “locality” అని పంపండి.",
 )
 
 
@@ -44,19 +45,19 @@ def collecting(body):
 
 
 def missing(data, language):
-    index = ("en", "hinglish", "hi", "ta").index(language)
+    index = ("en", "hinglish", "hi", "ta", "te").index(language)
     labels = {
-        "line1": ("house number and street", "ghar number aur gali", "घर नंबर और गली", "வீட்டு எண் மற்றும் தெரு"),
-        "landmark": ("landmark (e.g. near a school)", "landmark (jaise near school)", "पहचान (जैसे स्कूल के पास)", "அடையாளம் (பள்ளி அருகில்)"),
-        "city": ("city (City: your town)", "shehar (City: naam)", "शहर (City: नाम)", "நகரம் (City: பெயர்)"),
-        "pincode": ("six-digit pincode", "6 digit PIN", "छह अंकों का पिनकोड", "ஆறு இலக்க அஞ்சல் குறியீடு"),
+        "line1": ("house number and street", "ghar number aur gali", "घर नंबर और गली", "வீட்டு எண் மற்றும் தெரு", "ఇంటి నంబర్ మరియు వీధి"),
+        "landmark": ("landmark (e.g. near a school)", "landmark (jaise near school)", "पहचान (जैसे स्कूल के पास)", "அடையாளம் (பள்ளி அருகில்)", "ల్యాండ్‌మార్క్ (ఉదా. స్కూల్ దగ్గర)"),
+        "city": ("city (City: your town)", "shehar (City: naam)", "शहर (City: नाम)", "நகரம் (City: பெயர்)", "నగరం (City: పేరు)"),
+        "pincode": ("six-digit pincode", "6 digit PIN", "छह अंकों का पिनकोड", "ஆறு இலக்க அஞ்சல் குறியீடு", "ఆరు అంకెల పిన్‌కోడ్"),
     }
     missing_fields = [v[index] for key,v in labels.items() if not data.get(key, "").strip()]
     if data.get("_locality") and not data.get("line1"):
-        missing_fields[0] = ("house number", "ghar number", "घर नंबर", "வீட்டு எண்")[index]
+        missing_fields[0] = ("house number", "ghar number", "घर नंबर", "வீட்டு எண்", "ఇంటి నంబర్")[index]
     ask = _PLACE[index] if data.get("_place") else ""
     if "line1" in data and re.fullmatch(r"[\d/ -]+[a-z]?", data["line1"], re.I):
-        missing_fields.insert(0, ("street or locality", "gali ya locality", "गली या इलाका", "தெரு அல்லது பகுதி")[index])
+        missing_fields.insert(0, ("street or locality", "gali ya locality", "गली या इलाका", "தெரு அல்லது பகுதி", "వీధి లేదా ప్రాంతం")[index])
     remaining = _PREFIX[index] + ", ".join(missing_fields) + "." if missing_fields else ""
     return " ".join(part for part in (ask, remaining) if part)
 

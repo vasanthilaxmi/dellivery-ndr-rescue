@@ -27,7 +27,7 @@ class Interpretation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     intent: Literal["reschedule", "return", "prepaid", "address", "reject", "opt_out",
                     "human", "complaint", "clarify"]
-    language: Literal["en", "hinglish", "hi", "ta"]
+    language: Literal["en", "hinglish", "hi", "ta", "te"]
     day: Literal["0", "1", "2", "3", "outside", "unknown"]
     window: Literal["morning", "afternoon", "evening", "unknown"]
     question: str
@@ -53,9 +53,12 @@ subah = morning, dopahar = afternoon, shaam/sham = evening.
 Romanized Tamil time words: inniku/innaiku/inru = today, naalai/naalaiku/naalaikku = tomorrow,
 naalanniku = day after tomorrow, kaalai/kaalaila = morning, madhiyam/mathiyam = afternoon,
 maalai/maalaila = evening, varuven = I will be available.
+Romanized Telugu time words: eeroju/eroju = today, repu = tomorrow, ellundi = day after tomorrow,
+udayam/podunna = morning, madhyanam = afternoon, sayantram = evening, vaddu/oddu = no/not.
 Distinguish "dont want dis parcel" from "dont want morning". Do not treat a short
-reply as consent. [NAME], [PHONE] and [EMAIL] are redactions. Never ask for, repeat
-or infer their values. If a detail is unclear, ask only for that detail. Use the supplied
+reply as consent. [NAME], [PHONE], [EMAIL] and [ADDRESS] are redactions. Never ask for, repeat
+or infer their values. [TIME_CONSTRAINT] is a specific clock constraint (e.g. after 6 PM);
+never treat it as an unrestricted window—use clarify and ask the customer to choose a broad window (morning, afternoon or evening). Use any supplied masked history for follow-up context only. If a detail is unclear, ask only for that detail. Use the supplied
 IST calendar. day is a string offset from today; outside for dates beyond the calendar.
 Report the requested offset even on a Sunday so the server can explain the exclusion.
 Never move a requested day to another date. Keep missing details unknown; for a slot-only
@@ -136,18 +139,11 @@ cncl rtn hold way fine ready bcoz coz lyk gonna pickup tday tmrw snd lnk rcv
 thru outside msg shld tht ok let right soonest
 kr kardo krdo krna krlo karlo dedo dena dijiye bhejna bhejdo bhai yaar acha
 hoga chalega karwa mujhe muje krke bas hu hoon mera mujko rha rhi rhe abhi paisa shamm
+eeroju eroju repu ellundi udayam podunna madhyanam sayantram pampandi pampinchandi vaddu oddu avunu sare
+ఈరోజు రేపు ఎల్లుండి ఉదయం మధ్యాహ్నం సాయంత్రం పంపండి పంపించండి వద్దు అవును సరే పార్సెల్ డెలివరీ ఆన్లైన్ లింక్
 """.split())
 _ALLOWED_INPUT = _PUBLIC | _CHAT
-# Normalize novel shortened spellings and typos strictly to known non-PII delivery
-# words only. Ambiguous matches stay hidden. No customer token is cached.
-_REPAIR = frozenset("""
-tomorrow morning afternoon evening today yesterday monday tuesday wednesday
-thursday friday saturday sunday delivery deliver reschedule postpone available
-unavailable parcel package payment prepaid online please return cancel change
-instead prefer schedule courier booking possible shaam subah dopahar bhejna
-bhejdo chahiye wapas parso naalaiku naalanniku kaalai madhiyam maalai
-anuppunga vendam thiruppi
-""".split())
+_REPAIR = slots.REPAIR_WORDS
 
 
 def _short_forms():
@@ -173,52 +169,11 @@ def _short_forms():
     return {key: next(iter(options)) for key, options in forms.items() if len(options) == 1}
 
 
-def _damerau_distance(a, b, limit=2):
-    """Bounded optimal string alignment distance for typo repair."""
-    la, lb = len(a), len(b)
-    if abs(la - lb) > limit:
-        return limit + 1
-    prev2 = None
-    prev = list(range(lb + 1))
-    for i in range(1, la + 1):
-        curr = [i] + [0] * lb
-        row_min = curr[0]
-        ai = a[i - 1]
-        for j in range(1, lb + 1):
-            cost = 0 if ai == b[j - 1] else 1
-            best = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
-            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
-                best = min(best, prev2[j - 2] + 1)
-            curr[j] = best
-            if best < row_min:
-                row_min = best
-        if row_min > limit:
-            return limit + 1
-        prev2, prev = prev, curr
-    return prev[lb]
-
-
-def _fuzzy_repair(word):
-    """Repair only close, unambiguous typos matching non-PII _REPAIR delivery words."""
-    if not word.isascii() or not word.isalpha() or len(word) < 5:
-        return "[hidden]"
-    max_dist = 1 if len(word) <= 6 else 2
-    best_dist = max_dist + 1
-    hits = set()
-    for target in _REPAIR:
-        dist = _damerau_distance(word, target, best_dist if best_dist <= max_dist else max_dist)
-        if dist < best_dist:
-            best_dist = dist
-            hits = {target}
-        elif dist == best_dist and dist <= max_dist:
-            hits.add(target)
-    return next(iter(hits)) if len(hits) == 1 else "[hidden]"
-
-
 _FORMS = _short_forms()
-_MARKERS = {"[name]": "[NAME]", "[phone]": "[PHONE]", "[email]": "[EMAIL]"}
-_ALIASES = {"bjna": "bhejna", "bhjna": "bhejna", "chahiya": "chahiye",
-            "chahie": "chahiye", "muje": "mujhe", "kardho": "kardo"}
+_MARKERS = {
+    "[name]": "[NAME]", "[phone]": "[PHONE]", "[email]": "[EMAIL]",
+    "[address]": "[ADDRESS]", "[time_constraint]": "[TIME_CONSTRAINT]",
+}
 
 
 def _model_word(word):
@@ -226,7 +181,7 @@ def _model_word(word):
         return _MARKERS[word]
     if word in (",", "?", "!"):
         return word
-    word = _ALIASES.get(word, word)
+    word = slots._HINGLISH.get(word, word)
     if word not in _ALLOWED_INPUT:
         word = slots.repair_window(word)
     if word in _ALLOWED_INPUT:
@@ -238,17 +193,17 @@ def _model_word(word):
         repaired = _FORMS.get(word, _FORMS.get(compact))
         if repaired:
             return repaired
-        return _fuzzy_repair(word)
+        return slots.repair_delivery_word(word, fallback="[hidden]")
     return "[hidden]"
 
 
-def outbound(text):
-    clean = privacy.redact_for_model(text)
+def outbound(text, *, allow_markers=False):
+    clean = privacy.redact_for_model(text, allow_markers=allow_markers)
     if not clean or conv.landmark(text):
         return ""
     # Unicode words are extracted as units so mixed-script names are not split
     # into apparently safe English words. Never pass an unrecognized word through.
-    words = re.findall(r"\[(?:name|phone|email)\]|[,\?!]|(?:\w|[\u0900-\u097f\u0b80-\u0bff])+(?:'[a-z]+)*",
+    words = re.findall(r"\[(?:name|phone|email|address|time_constraint)\]|[,\?!]|(?:\w|[\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f])+(?:'[a-z]+)*",
                        clean.casefold())
     safe = [_model_word(w) for w in words]
     known = sum(1 for w in safe if w in _ALLOWED_INPUT)
@@ -261,6 +216,116 @@ def outbound(text):
     if hidden > limit:
         return ""
     return " ".join(safe)
+
+
+def sanitize_for_model(text, *, shipment=None, ner_runners=None):
+    """Multi-layer outbound sanitization.
+
+    When local NER is active, normal non-PII conversational words pass through cleanly
+    instead of becoming [hidden]. When local NER is disabled, DB customer tokens are
+    still masked if shipment is present, and the strict outbound() whitelist remains enforced.
+    """
+    from . import ner
+
+    if not text or conv.landmark(text) or re.search(r"[\[\]<>]", text):
+        return ""
+    if not ner.enabled() and ner_runners is None:
+        masked = text
+        if shipment is not None:
+            masked = privacy._mask_customer_tokens(masked, privacy.customer_tokens(shipment))
+        return outbound(masked, allow_markers=True)
+    clean = privacy.redact_with_layers(text, shipment=shipment, ner_runners=ner_runners)
+    if not clean:
+        return ""
+    words = re.findall(
+        r"\[(?:name|phone|email|address|time_constraint)\]|[,\?!]|(?:\w|[\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f])+(?:'[a-z]+)*",
+        clean,
+        re.I,
+    )
+    out = []
+    for raw in words:
+        if raw.upper() in ("[NAME]", "[PHONE]", "[EMAIL]", "[ADDRESS]", "[TIME_CONSTRAINT]"):
+            out.append(raw.upper())
+            continue
+        if raw in (",", "?", "!"):
+            out.append(raw)
+            continue
+        low = raw.casefold()
+        repaired = _model_word(low)
+        # Preserve normal conversational words when NER/DB masking is active.
+        out.append(repaired if repaired != "[hidden]" else low)
+    return " ".join(out)
+
+
+def masked_history(db, chat_id, *, shipment=None, ner_runners=None, limit=4):
+    """Return up to `limit` recent turns with all PII masked."""
+    if db is None:
+        return []
+    try:
+        rows = db.execute(
+            """SELECT sender, body FROM messages
+               WHERE conversation_id=%s AND reply_language IS NULL
+               ORDER BY id DESC OFFSET 1 LIMIT %s""",
+            (chat_id, limit),
+        ).fetchall()
+    except Exception:
+        return []
+    history = []
+    for sender, body in reversed(rows):
+        if sender == "customer":
+            safe = sanitize_for_model(body or "", shipment=shipment, ner_runners=ner_runners)
+            if safe:
+                history.append({"role": "customer", "text": safe})
+        elif sender == "ai":
+            safe = privacy.redact_with_layers(body or "", shipment=shipment, ner_runners=ner_runners)
+            if safe:
+                history.append({"role": "assistant", "text": safe})
+    return history
+
+
+def validate_outbound_payload(payload, *, shipment=None):
+    """Independent privacy gate over the complete outgoing Groq payload."""
+    if not isinstance(payload, dict) or not payload.get("text"):
+        return False
+    tokens = privacy.customer_tokens(shipment) if shipment is not None else {"names": (), "phones": (), "addresses": ()}
+    forbidden = tuple(
+        t.casefold()
+        for group in ("names", "phones", "addresses")
+        for t in tokens.get(group, ())
+        if len(t) >= 3
+    )
+
+    def _safe_str(val, *, allow_iso_date=False):
+        if not isinstance(val, str):
+            return True
+        if allow_iso_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", val):
+            return True
+        if privacy._EMAIL.search(val) or privacy._PHONE.search(val):
+            return False
+        if re.search(r"https?://|www\.|[\u200b-\u200f\u202a-\u202e]", val, re.I):
+            return False
+        stripped = re.sub(r"\[(?:NAME|PHONE|EMAIL|ADDRESS|TIME_CONSTRAINT)\]", " ", val)
+        if re.search(r"\d", stripped):
+            return False
+        low = stripped.casefold()
+        if any(re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", low) for tok in forbidden):
+            return False
+        return True
+
+    for key, val in payload.items():
+        if key == "previous_day":
+            if val is not None and not _safe_str(str(val), allow_iso_date=True):
+                return False
+        elif key == "history":
+            if not isinstance(val, list):
+                return False
+            for item in val:
+                if not isinstance(item, dict) or not _safe_str(item.get("text", "")):
+                    return False
+        elif isinstance(val, str):
+            if not _safe_str(val):
+                return False
+    return True
 
 
 def reserve():
@@ -534,7 +599,7 @@ def enabled():
     return os.getenv("DELIVERY_AI", "").strip().lower() == "true" and bool(os.getenv("GROQ_API_KEY","").strip())
 
 
-def interpret(db, c, text, api_factory, address_in_progress=False):
+def interpret(db, c, text, api_factory, address_in_progress=False, *, shipment=None, ner_runners=None):
     """Use only the authorized chat. All provider I/O happens outside database locks."""
     if not enabled() or c["state"] not in ("open", "awaiting_confirmation", "resolved"):
         return None
@@ -570,7 +635,7 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
     else:
         # A mild insult is irrelevant to an otherwise clear delivery instruction.
         clean_request = kind is None and dialogue.intent(text) == "close_politely"
-        safe = outbound(request if clean_request else text)
+        safe = sanitize_for_model(request if clean_request else text, shipment=shipment, ner_runners=ner_runners)
     if not safe:
         trace("local | privacy filter")
         return None
@@ -621,6 +686,9 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
     data = {"text": safe, "language": lang, "pending": state[1],
             "failure_reason": state[0] if state[0] in tools.REASONS else "UNKNOWN",
             "previous_day": state[2] or state[4], "previous_slot": state[3] or state[5]}
+    history = masked_history(db, c["id"], shipment=shipment, ner_runners=ner_runners)
+    if history:
+        data["history"] = history
     if preferred:
         data["reply_language"] = preferred
     def local_fallback():
@@ -631,6 +699,9 @@ def interpret(db, c, text, api_factory, address_in_progress=False):
         if question_like and re.search(r"\b(status|where|why|booked|confirmed|already|rescheduled|failure|failed)\b", text, re.I):
             return Answer(language=lang, text=tools.render("unknown", lang, today))
         return None
+    if not validate_outbound_payload(data, shipment=shipment):
+        trace("local | payload privacy gate")
+        return local_fallback()
     if not reserve():
         trace("local | budget or cooldown")
         return local_fallback()

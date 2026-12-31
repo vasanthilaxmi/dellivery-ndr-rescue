@@ -19,10 +19,10 @@ CREATE TABLE brand_config (
     tenant_id text NOT NULL REFERENCES tenants(tenant_id),
     brand text NOT NULL CHECK (btrim(brand) <> ''),
     tone text NOT NULL DEFAULT 'polite',
-    languages text[] NOT NULL DEFAULT ARRAY['en','hi','hinglish','ta'],
+    languages text[] NOT NULL DEFAULT ARRAY['en','hi','hinglish','ta','te'],
     allowed_actions text[] NOT NULL DEFAULT ARRAY['reattempt','address','prepaid','rto'],
     PRIMARY KEY (tenant_id, brand),
-    CHECK (cardinality(languages) > 0 AND languages <@ ARRAY['en','hi','hinglish','ta']),
+    CHECK (cardinality(languages) > 0 AND languages <@ ARRAY['en','hi','hinglish','ta','te']),
     CHECK (allowed_actions <@ ARRAY['reattempt','address','prepaid','rto'])
 );
 
@@ -62,7 +62,7 @@ CREATE TABLE conversations (
     address_draft bytea, -- encrypted incomplete address, excluded from the public chat view
     first_reply_at timestamptz,
     outcome      text,
-    language     text CHECK (language IN ('en', 'hi', 'hinglish', 'ta')),
+    language     text CHECK (language IN ('en', 'hi', 'hinglish', 'ta', 'te')),
     state        text NOT NULL DEFAULT 'open'
                  CHECK (state IN ('open','awaiting_confirmation','processing',
                                   'resolved','closed','opted_out')),
@@ -102,7 +102,7 @@ CREATE TABLE messages (
     UNIQUE (conversation_id, external_id),
     sender          text NOT NULL CHECK (sender IN ('customer','ai','ops')),
     body            text NOT NULL CHECK (btrim(body) <> ''),
-    reply_language text CHECK (reply_language IN ('auto','en','hi','hinglish','ta')),
+    reply_language text CHECK (reply_language IN ('auto','en','hi','hinglish','ta','te')),
     is_reminder     boolean NOT NULL DEFAULT false,
     sent_at         timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK (NOT is_reminder OR sender = 'ai')

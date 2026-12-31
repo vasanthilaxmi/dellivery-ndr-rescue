@@ -160,6 +160,7 @@
                     <option value="en">English</option>
                     <option value="hi">हिन्दी</option>
                     <option value="ta">தமிழ்</option>
+                    <option value="te">తెలుగు</option>
                     <option value="hinglish">Hinglish</option>
                   </select>
                 </label>
@@ -257,7 +258,7 @@
                   :key="name"
                   type="button"
                   class="outline brand-chip"
-                  @click="editBrand({ brand: name, tone: 'polite', languages: ['en','hi','hinglish','ta'], allowed_actions: ['reattempt','address','prepaid','rto'] })"
+                  @click="editBrand({ brand: name, tone: 'polite', languages: ['en','hi','hinglish','ta','te'], allowed_actions: ['reattempt','address','prepaid','rto'] })"
                 >
                   + {{ name }}
                 </button>
@@ -278,7 +279,7 @@
                 </div>
                 <div class="check-group">
                   <span>Languages</span>
-                  <label v-for="l in [{k:'en',v:'English'},{k:'hi',v:'हिन्दी'},{k:'hinglish',v:'Hinglish'},{k:'ta',v:'தமிழ்'}]" :key="l.k">
+                  <label v-for="l in [{k:'en',v:'English'},{k:'hi',v:'हिन्दी'},{k:'hinglish',v:'Hinglish'},{k:'ta',v:'தமிழ்'},{k:'te',v:'తెలుగు'}]" :key="l.k">
                     <input type="checkbox" :value="l.k" v-model="brandForm.languages" />{{ l.v }}
                   </label>
                 </div>
@@ -327,6 +328,7 @@
                   <option value="hinglish">Hinglish</option>
                   <option value="hi">हिन्दी</option>
                   <option value="ta">தமிழ்</option>
+                  <option value="te">తెలుగు</option>
                 </select>
                 <select v-model="sortBy" aria-label="Sort cases">
                   <option value="urgent">Urgent first</option>

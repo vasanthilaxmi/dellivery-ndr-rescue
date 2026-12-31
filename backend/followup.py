@@ -145,40 +145,47 @@ MESSAGES = {
         "Pata share karna zaroori nahi hai. Maine pata nahi badla. Aap staff se madad maang sakte hain.",
         "पता साझा करना ज़रूरी नहीं है। पता नहीं बदला गया। चाहें तो स्टाफ से मदद माँगें।",
         "முகவரியைப் பகிர வேண்டியதில்லை. முகவரி மாற்றப்படவில்லை. வேண்டுமெனில் ஊழியரின் உதவியைக் கேட்கலாம்.",
+        "మీ చిరునామాను గోప్యంగా ఉంచవచ్చు. నేను దానిని మార్చలేదు. కావాలంటే ఇక్కడ సిబ్బంది సహాయం అడగండి.",
     ),
     "unsure": (
         "Take your time. No change has been made.",
         "Aaram se sochiye. Abhi koi badlav nahi hua.",
         "आराम से सोचें। अभी कोई बदलाव नहीं हुआ है।",
         "சிந்தித்துப் பாருங்கள். எந்த மாற்றமும் செய்யப்படவில்லை.",
+        "మీ సమయం తీసుకోండి. ఎలాంటి మార్పు చేయబడలేదు.",
     ),
     "check": (
         "Please check with your household. I haven’t requested a return. Let me know if you want delivery or a return.",
         "Ghar par poochh lijiye. Abhi return nahi manga hai. Delivery chahiye ya return, baad mein bata sakte hain.",
         "घर में पूछ लें। अभी वापसी नहीं माँगी गई है। बाद में बताएं कि डिलीवरी चाहिए या वापसी।",
         "வீட்டில் கேட்டுப் பாருங்கள். திருப்பி அனுப்பக் கோரவில்லை. டெலிவரி வேண்டுமா அல்லது திருப்பி அனுப்பவா என்று பிறகு சொல்லுங்கள்.",
+        "దయచేసి ఇంట్లో వారిని అడగండి. నేను రిటర్న్ అభ్యర్థించలేదు. డెలివరీ కావాలా లేదా రిటర్న్ కావాలా తెలియజేయండి.",
     ),
     "cash": (
         "Would you like a payment link or another delivery time? You can decide later.",
         "Payment link chahiye ya delivery ka doosra time? Aap baad mein bata sakte hain.",
         "भुगतान का लिंक चाहिए या डिलीवरी का दूसरा समय? आप बाद में बता सकते हैं।",
         "பணம் செலுத்தும் இணைப்பு வேண்டுமா அல்லது வேறு நேரத்தில் டெலிவரி வேண்டுமா? பிறகு சொல்லலாம்.",
+        "మీకు చెల్లింపు లింక్ కావాలా లేదా వేరే డెలివరీ సమయం కావాలా? మీరు తర్వాత నిర్ణయించుకోవచ్చు.",
     ),
     "requirements": (
         "For another delivery I need a day and one window. Choose morning, afternoon or evening.",
         "Delivery ke liye din aur ek slot chahiye. Subah, dopahar ya shaam chunein.",
         "डिलीवरी के लिए दिन और एक समय चाहिए। सुबह, दोपहर या शाम चुनें।",
         "டெலிவரிக்கு ஒரு நாளும் நேரமும் தேவை. காலை, மதியம் அல்லது மாலை தேர்ந்தெடுக்கவும்.",
+        "మరో డెలివరీ కోసం నాకు ఒక రోజు మరియు సమయం కావాలి. ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం ఎంచుకోండి.",
     ),
     "day": (
         "Which delivery day works for you?", "Kaunsa din theek rahega?",
         "कौन सा दिन ठीक रहेगा?", "எந்த நாள் வசதியாக இருக்கும்?",
+        "ఏ డెలివరీ రోజు మీకు అనుకూలంగా ఉంటుంది?",
     ),
     "no_return": (
         "The courier still shows a failed delivery. There’s no confirmed return for this shipment.",
         "Courier ke mutabik delivery nahi hui. Is parcel ka return confirm nahi hai.",
         "कूरियर के अनुसार डिलीवरी नहीं हुई। पार्सल की वापसी की पुष्टि नहीं हुई है।",
         "டெலிவரி தோல்வியடைந்ததாகக் கூரியர் காட்டுகிறது. திருப்பி அனுப்புவது உறுதி செய்யப்படவில்லை.",
+        "కొరియర్ ఇంకా డెలివరీ విఫలమైనట్లు చూపుతోంది. ఈ షిప్‌మెంట్‌కు రిటర్న్ నిర్ధారించబడలేదు.",
     ),
 }
 

@@ -16,36 +16,42 @@ REPLIES = {
         "{day} ke liye kaunsa slot chahiye — subah, dopahar ya shaam?",
         "{day} के लिए सुबह, दोपहर या शाम में से एक समय चुनें।",
         "{day} அன்று காலை, மதியம் அல்லது மாலை எது வசதி?",
+        "{day} కోసం ఏ సమయం అనుకూలంగా ఉంటుంది — ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం?",
     ),
     "correct": (
         "I haven’t applied that change. What should I correct?",
         "Abhi woh badlav nahi kiya. Kya sahi karna hai?",
         "अभी वह बदलाव नहीं किया है। क्या ठीक करना है?",
         "அந்த மாற்றம் செய்யப்படவில்லை. எதைத் திருத்த வேண்டும்?",
+        "ఆ మార్పు ఇంకా చేయలేదు. ఏమి సరిచేయాలి?",
     ),
     "complaint": (
         "I’m sorry about the missed delivery. I’ve flagged it for our team. Which day and slot would you prefer for another attempt?",
         "Delivery na hone ke liye maaf karein. Maine team ko bata diya hai. Dobara delivery ke liye kaunsa din aur slot chahiye?",
         "असुविधा के लिए माफ़ करें। टीम को बता दिया है। दोबारा डिलीवरी के लिए कौन सा दिन और समय चाहिए?",
         "சிரமத்திற்கு மன்னிக்கவும். குழுவிடம் தெரிவித்துள்ளேன். மீண்டும் டெலிவரி செய்ய எந்த நாள் மற்றும் நேரம் வசதி?",
+        "డెలివరీ జరగనందుకు క్షమించండి. మా బృందానికి తెలియజేశాను. మరో ప్రయత్నం కోసం ఏ రోజు మరియు సమయం కావాలి?",
     ),
     "received": (
         "Sorry for the confusion. Our team will verify the delivery. I haven’t scheduled another attempt.",
         "Pareshani ke liye maaf karein. Team delivery check karegi. Dobara booking nahi ki hai.",
         "भ्रम के लिए माफ़ करें। टीम डिलीवरी जाँचेगी। नई बुकिंग नहीं की है।",
         "குழப்பத்திற்கு மன்னிக்கவும். குழு சரிபார்க்கும். புதிய டெலிவரி பதிவு செய்யவில்லை.",
+        "గందరగోళానికి క్షమించండి. మా బృందం డెలివరీని పరిశీలిస్తుంది. కొత్త డెలివరీ బుక్ చేయలేదు.",
     ),
     "closed": (
         "This shipment is already closed. I can’t change it. Our delivery team will review it.",
         "Yeh shipment band ho chuki hai. Delivery team check karegi.",
         "यह शिपमेंट बंद है। हमारी टीम जाँच करेगी।",
         "இந்த டெலிவரி முடிந்துவிட்டது. எங்கள் குழு சரிபார்க்கும்.",
+        "ఈ షిప్‌మెంట్ ఇప్పటికే మూసివేయబడింది. నేను మార్చలేను. మా డెలివరీ బృందం పరిశీలిస్తుంది.",
     ),
     "separate": (
         "I’ll ask you to confirm the delivery slot separately after the address update.",
         "Pata badalne ke baad delivery slot alag se confirm karenge.",
         "पता बदलने के बाद डिलीवरी के समय की अलग से पुष्टि करेंगे।",
         "முகவரி மாற்றியபின் டெலிவரி நேரத்தைத் தனியே உறுதிப்படுத்தலாம்.",
+        "చిరునామా అప్‌డేట్ తర్వాత డెలివరీ సమయాన్ని విడిగా నిర్ధారించమని అడుగుతాను.",
     ),
 }
 
@@ -70,10 +76,13 @@ def landmark(text):
 def combined(text, current):
     """Accept a distinct scheduling clause after an address ending in one PIN."""
     parts = re.split(r"(?<=\d)\s*[,;]?\s+(?:aur|and|then)\s+", text, maxsplit=1, flags=re.I)
+    if len(parts) != 2:
+        parts = re.split(r"(?<=\b\d{6})\s*[,;]+\s+", text, maxsplit=1)
     if len(parts) == 2 and address.pin(parts[0]) and not address.pin(parts[1]):
-        choice = slots.parse_slot(parts[1], current)
-        if choice and slots.allowed(choice[0], current) and not dialogue.intent(parts[1]):
-            return parts[0], slots.booking_payload(choice)
+        if not re.search(r"\b(?:flat|house|road|street|lane|near|landmark|city|nagar|colony|sector|floor|apt)\b", parts[1], re.I):
+            choice = slots.parse_slot(parts[1], current)
+            if choice and slots.allowed(choice[0], current) and not dialogue.intent(parts[1]):
+                return parts[0], slots.booking_payload(choice)
     return text, None
 
 

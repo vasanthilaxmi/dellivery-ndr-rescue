@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Policy:
-    languages: tuple = ("en", "hi", "hinglish", "ta")
+    languages: tuple = ("en", "hi", "hinglish", "ta", "te")
     actions: tuple = ("reattempt", "prepaid", "address", "rto")
     tone: str = "polite"
 
@@ -22,8 +22,8 @@ class Policy:
     def greeting(self, language, message):
         # Only approved strings are rendered. Brand text is never a model instruction.
         welcome = {
-            "friendly": {"en": "Hi!", "hi": "नमस्ते!", "hinglish": "Namaste!", "ta": "வணக்கம்!"},
-            "formal": {"en": "Hello.", "hi": "नमस्कार।", "hinglish": "Namaskar.", "ta": "வணக்கம்."},
+            "friendly": {"en": "Hi!", "hi": "नमस्ते!", "hinglish": "Namaste!", "ta": "வணக்கம்!", "te": "నమస్కారం!"},
+            "formal": {"en": "Hello.", "hi": "नमस्कार।", "hinglish": "Namaskar.", "ta": "வணக்கம்.", "te": "నమస్కారం."},
         }
         prefix = welcome.get(self.tone, {}).get(language, "")
         return (prefix + " " + message).strip()

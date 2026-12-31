@@ -1,0 +1,6 @@
+# Optional local ML NER dependencies (for Hugging Face Spaces 16 GB or local ML testing).
+# Install with: pip install -r requirements.txt -r requirements-ml.txt
+transformers>=4.44,<5
+torch>=2.3,<3
+sentencepiece>=0.2,<1
+protobuf>=4.25,<6
